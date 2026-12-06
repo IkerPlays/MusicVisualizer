@@ -345,7 +345,7 @@
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem("mvl-fold") || "{}"); } catch (_) {}
     const small = window.matchMedia("(max-width: 700px)").matches;
-    document.querySelectorAll(".panel .card").forEach((card) => {
+    document.querySelectorAll("#view-visualizer .panel .card").forEach((card) => {
       const h = card.querySelector(":scope > h2");
       if (!h) return;
       const key = h.textContent.trim();
