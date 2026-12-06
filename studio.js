@@ -507,15 +507,7 @@
     return new Blob([target.buffer], { type: f.mime });
   }
 
-  function download(blob, name) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  }
+  function download(blob, name) { return window.MVL.saveBlob(blob, name); }
 
   const setProg = (v) => { $("oProgWrap").hidden = v == null; $("oProg").style.width = ((v || 0) * 100).toFixed(0) + "%"; };
   let busy = false;

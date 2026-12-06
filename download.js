@@ -7,10 +7,10 @@
 
   // Sistema operativo recomendado
   const ua = navigator.userAgent || "";
-  const os = /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? "linux" : "";
+  const os = /Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "mac" : /Linux|X11/i.test(ua) && !/Android/i.test(ua) ? "linux" : "";
   if (os) { const c = document.querySelector(`.dl-card[data-os="${os}"]`); if (c) c.classList.add("recommended"); }
 
-  const links = { win: $("dlWin"), arm: $("dlMacArm"), x64: $("dlMacX64"), linux: $("dlLinux") };
+  const links = { win: $("dlWin"), arm: $("dlMacArm"), x64: $("dlMacX64"), linux: $("dlLinux"), android: $("dlAndroid") };
   Object.values(links).forEach((a) => { a.href = RELEASES; });
 
   async function loadRelease() {
@@ -27,6 +27,7 @@
       set(links.arm, find(/arm64.*\.dmg$/i));
       set(links.x64, find(/(x64|x86_64|intel).*\.dmg$/i) || find(/\.dmg$/i));
       set(links.linux, find(/\.AppImage$/i));
+      set(links.android, find(/\.apk$/i));
       st.textContent = `Última versión: ${rel.tag_name}${rel.published_at ? " · " + new Date(rel.published_at).toLocaleDateString("es-ES") : ""}`;
       st.classList.add("ok");
     } catch (err) {

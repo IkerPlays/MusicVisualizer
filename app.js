@@ -8,8 +8,6 @@
   const audio = $("audio");
 
   // Capa donde se dibuja el visualizador (sin glow) y mini-capas para el glow
-  const layer = document.createElement("canvas");
-  const lctx = layer.getContext("2d");
   const glowA = document.createElement("canvas");
   const glowAc = glowA.getContext("2d");
   const glowB = document.createElement("canvas");
@@ -92,7 +90,6 @@
 
   function ensureLayers() {
     const W = canvas.width, H = canvas.height;
-    if (layer.width !== W || layer.height !== H) { layer.width = W; layer.height = H; }
     const a = [Math.max(2, W >> 2), Math.max(2, H >> 2)];
     const b = [Math.max(2, W >> 4), Math.max(2, H >> 4)];
     if (glowA.width !== a[0] || glowA.height !== a[1]) { glowA.width = a[0]; glowA.height = a[1]; }
@@ -300,11 +297,7 @@
   $("btnSnap").addEventListener("click", () => {
     canvas.toBlob((b) => {
       if (!b) return;
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(b);
-      a.download = `${safeName()}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      window.MVL.saveBlob(b, `${safeName()}.png`);
     }, "image/png");
   });
 
@@ -451,31 +444,44 @@
     }
   }
 
-  // Glow rápido: se reduce la capa a 1/4 y 1/16 con filtro bilineal (barato), se mezclan en baja
-  // resolución y se suman a la imagen con UNA sola pasada a resolución completa.
-  function compositeLayer() {
-    const g = num("glow");
-    if (g > 0) {
-      glowAc.imageSmoothingQuality = "low"; glowBc.imageSmoothingQuality = "low"; glowCc.imageSmoothingQuality = "low";
-      glowAc.globalCompositeOperation = "copy";
-      glowAc.drawImage(layer, 0, 0, glowA.width, glowA.height);
-      glowBc.globalCompositeOperation = "copy";
-      glowBc.drawImage(glowA, 0, 0, glowB.width, glowB.height);
-      // mezcla en la resolución de glowA
-      glowCc.globalCompositeOperation = "copy";
-      glowCc.globalAlpha = Math.min(1, (g / 40) * 0.9);
-      glowCc.drawImage(glowA, 0, 0);
-      glowCc.globalCompositeOperation = "lighter";
-      glowCc.globalAlpha = Math.min(1, (g / 40) * 1.3);
-      glowCc.drawImage(glowB, 0, 0, glowC.width, glowC.height);
-      glowCc.globalAlpha = 1;
-      mctx.imageSmoothingEnabled = true;
-      mctx.imageSmoothingQuality = "low";
-      mctx.globalCompositeOperation = "lighter";
-      mctx.drawImage(glowC, 0, 0, canvas.width, canvas.height);
-      mctx.globalCompositeOperation = "source-over";
+  // Glow: el visualizador se dibuja una vez a 1/4 de resolución (casi gratis) y de ahí sale el glow;
+  // después se dibuja nítido a resolución completa directamente sobre la imagen (sin capa intermedia).
+  function drawStyle() {
+    switch (state.style) {
+      case "bars": drawBars(false); break;
+      case "mirror": drawBars(true); break;
+      case "area": drawArea(); break;
+      case "wave": drawWave(); break;
+      case "circle": drawCircle(); break;
+      case "ring": drawRing(); break;
+      case "dots": drawDots(); break;
+      case "particles": drawParticles(); break;
     }
-    mctx.drawImage(layer, 0, 0);
+  }
+  function drawGlow(g) {
+    const W = canvas.width, H = canvas.height;
+    glowAc.setTransform(1, 0, 0, 1, 0, 0);
+    glowAc.clearRect(0, 0, glowA.width, glowA.height);
+    glowAc.setTransform(glowA.width / W, 0, 0, glowA.height / H, 0, 0);
+    ctx = glowAc;
+    drawStyle();
+    glowAc.setTransform(1, 0, 0, 1, 0, 0);
+    ctx = mctx;
+    glowBc.imageSmoothingQuality = "low"; glowCc.imageSmoothingQuality = "low";
+    glowBc.globalCompositeOperation = "copy";
+    glowBc.drawImage(glowA, 0, 0, glowB.width, glowB.height);
+    glowCc.globalCompositeOperation = "copy";
+    glowCc.globalAlpha = Math.min(1, (g / 40) * 0.9);
+    glowCc.drawImage(glowA, 0, 0);
+    glowCc.globalCompositeOperation = "lighter";
+    glowCc.globalAlpha = Math.min(1, (g / 40) * 1.3);
+    glowCc.drawImage(glowB, 0, 0, glowC.width, glowC.height);
+    glowCc.globalAlpha = 1;
+    mctx.imageSmoothingEnabled = true;
+    mctx.imageSmoothingQuality = "low";
+    mctx.globalCompositeOperation = "lighter";
+    mctx.drawImage(glowC, 0, 0, W, H);
+    mctx.globalCompositeOperation = "source-over";
   }
 
   function drawVignette() {
@@ -641,7 +647,7 @@
     }
   }
 
-  function drawParticles() {
+  function stepParticles() {
     const W = canvas.width, H = canvas.height;
     const cx = W / 2, cy = H / 2;
     const dt = state.dt;
@@ -656,12 +662,19 @@
       });
     }
     if (state.particles.length > 1500) state.particles.splice(0, state.particles.length - 1500);
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const p = state.particles[i];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.life -= 0.012 * dt;
+      if (p.life <= 0) state.particles.splice(i, 1);
+    }
+  }
+  function drawParticles() {
+    const W = canvas.width, H = canvas.height;
+    const cx = W / 2, cy = H / 2;
     const a = val("colA"), b = val("colB");
     const grad = $("gradient").checked;
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
-      p.x += p.vx * dt; p.y += p.vy * dt; p.life -= 0.012 * dt;
-      if (p.life <= 0) { state.particles.splice(i, 1); continue; }
       ctx.globalAlpha = p.life;
       ctx.fillStyle = i % 2 && grad ? b : a;
       ctx.beginPath();
@@ -673,16 +686,6 @@
     ctx.beginPath();
     ctx.arc(cx, cy, (24 + state.bass * 40) * K, 0, Math.PI * 2);
     ctx.fill();
-  }
-
-  function roundedPath(x, y, w, h, r) {
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
   }
 
   function drawCover() {
@@ -779,20 +782,11 @@
     ensureLayers();
     ctx = mctx;
     drawBackground();
-    lctx.clearRect(0, 0, layer.width, layer.height);
-    ctx = lctx;
-    switch (state.style) {
-      case "bars": drawBars(false); break;
-      case "mirror": drawBars(true); break;
-      case "area": drawArea(); break;
-      case "wave": drawWave(); break;
-      case "circle": drawCircle(); break;
-      case "ring": drawRing(); break;
-      case "dots": drawDots(); break;
-      case "particles": drawParticles(); break;
-    }
+    if (state.style === "particles") stepParticles();
+    const g = num("glow");
+    if (g > 0) drawGlow(g);
     ctx = mctx;
-    compositeLayer();
+    drawStyle();
     drawVignette();
     drawCover();
     drawText();
@@ -809,6 +803,42 @@
       state.curDur = audio.duration || 0;
       render();
     }
+  }
+
+  /* ---------- Guardado de archivos (web, Android) y pantalla activa ---------- */
+  const cap = window.Capacitor;
+  const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+  async function saveBlob(blob, name) {
+    if (isNative && cap.Plugins && cap.Plugins.Filesystem) {
+      const FS = cap.Plugins.Filesystem;
+      const path = `MusicVisualizer/${name}`;
+      const CH = 3 * 1024 * 1024; // múltiplo de 3 -> base64 sin relleno entre trozos
+      const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+      try { await FS.deleteFile({ path, directory: "EXTERNAL" }); } catch (_) {}
+      for (let off = 0; off < blob.size; off += CH) {
+        const data = b64(await blob.slice(off, off + CH).arrayBuffer());
+        if (off === 0) await FS.writeFile({ path, data, directory: "EXTERNAL", recursive: true });
+        else await FS.appendFile({ path, data, directory: "EXTERNAL" });
+      }
+      const { uri } = await FS.getUri({ path, directory: "EXTERNAL" });
+      if (cap.Plugins.Share) { try { await cap.Plugins.Share.share({ title: name, url: uri, dialogTitle: "Guardar o compartir" }); } catch (_) {} }
+      return uri;
+    }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return name;
+  }
+  let wakeLock = null;
+  async function keepAwake(on) {
+    try {
+      if (on && navigator.wakeLock) wakeLock = await navigator.wakeLock.request("screen");
+      else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (_) {}
   }
 
   /* ---------- Exportación offline (WebCodecs + mediabunny) ---------- */
@@ -985,7 +1015,7 @@
     if (!outPath) return;
 
     state.exporting = true; state.cancelled = false;
-    document.body.classList.add("exporting");
+    document.body.classList.add("exporting"); keepAwake(true);
     $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
     $("xStart").disabled = true; $("xCancel").textContent = "Cancelar exportación";
     $("btnExport").disabled = true;
@@ -1056,7 +1086,7 @@
       failed = err;
       try { await desktop.exportCancel(); } catch (_) {}
     }
-    state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting");
+    state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting"); keepAwake(false);
     setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
     $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
     $("exportDlg").close();
@@ -1115,7 +1145,7 @@
     }
 
     state.exporting = true;
-    document.body.classList.add("exporting");
+    document.body.classList.add("exporting"); keepAwake(true);
     state.cancelled = false;
     $("exportBody").hidden = true;
     $("xProgressWrap").hidden = false;
@@ -1231,13 +1261,7 @@
         await output.finalize();
         if (!fileHandle) {
           const blob = new Blob([target.buffer], { type: ext === "mp4" ? "video/mp4" : "video/webm" });
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(blob);
-          a.download = fileName;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          await saveBlob(blob, fileName);
           toast(`Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
         } else {
           toast(`Vídeo guardado: ${fileHandle.name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`, "ok");
@@ -1252,7 +1276,7 @@
     // Restaurar vista previa
     state.offline = false;
     state.exporting = false;
-    document.body.classList.remove("exporting");
+    document.body.classList.remove("exporting"); keepAwake(false);
     state.dt = 1;
     setRatio(state.ratio);
     state.smoothed = null;
@@ -1302,6 +1326,7 @@
     loadAudio: (f) => { showView("visualizer"); return loadAudio(f); },
     getMB: () => loadMB(),
     _prof: { render, setRatio, ensureLayers },
+    saveBlob, isNative,
   };
 
   /* ---------- Init ---------- */
@@ -1310,12 +1335,16 @@
   refreshVals();
   requestAnimationFrame(loop);
 
+  if (isNative) {
+    document.body.classList.add("is-android");
+    $("tabDownload").hidden = true;
+  }
   if (desktop) {
     document.body.classList.add("is-desktop");
     $("tabDownload").hidden = true;
     $("xNote").textContent = "Con FFmpeg nativo se aprovecha la GPU (NVENC, Quick Sync, AMF, VideoToolbox) o la CPU (x264/x265). Se guarda directo en la ruta que elijas.";
   }
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && !isNative) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
 })();
