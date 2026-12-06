@@ -201,7 +201,7 @@
     state.fileBuf = null;
     file.arrayBuffer().then((b) => { state.fileBuf = b; }).catch(() => {});
     $("dzText").textContent = file.name;
-    if (!$("title").value) $("title").value = file.name.replace(/\.[^.]+$/, "");
+    if (!quiet && !$("title").value) $("title").value = file.name.replace(/\.[^.]+$/, "");
     state.hasAudio = true;
     ["btnPlay", "seek", "btnExport", "btnSnap"].forEach((id) => ($(id).disabled = false));
     $("emptyHint").classList.add("hidden");
@@ -217,7 +217,7 @@
     if (!files.length) { if (list && list.length) toast("Ese archivo no parece ser audio.", "error"); return; }
     state.batch = files.length > 1 ? files : [];
     $("title").value = "";
-    loadAudio(files[0]);
+    loadAudio(files[0], files.length > 1);
     $("fBatch").hidden = files.length < 2;
     if (files.length > 1) {
       $("batchList").textContent = `${files.length} audios: ` + files.map((f) => f.name.replace(/\.[^.]+$/, "")).join(" · ");
@@ -436,7 +436,7 @@
     toast("Ajustes restablecidos", "ok");
   });
 
-  const safeName = () => (val("title") || "visualizer").replace(/[^\w\- ]+/g, "").trim() || "visualizer";
+  const safeName = () => (state.outName || val("title") || "visualizer").replace(/[^\w\- ]+/g, "").trim() || "visualizer";
 
   $("btnSnap").addEventListener("click", () => {
     canvas.toBlob((b) => {
@@ -1399,6 +1399,86 @@
 
   const yieldUI = () => new Promise((res) => { const c = new MessageChannel(); c.port1.onmessage = () => res(); c.port2.postMessage(0); });
 
+
+  /* ---------- Prueba de rendimiento: dónde está el límite de tu equipo ---------- */
+  async function runBench() {
+    if (state.exporting || !hasWebCodecs()) return;
+    const out = $("xBenchOut"), btn = $("xBench");
+    const p = exportParams();
+    const codec = CODECS.find((c) => c.id === val("xCodec"));
+    if (!codec) { toast("Elige un códec disponible.", "error"); return; }
+    out.hidden = false; btn.disabled = true; $("xStart").disabled = true;
+    state.exporting = true; state.offline = true; state.curTime = 1; state.curDur = 10;
+    const sr = 48000, mono = new Float32Array(sr * 4);
+    for (let i = 0; i < mono.length; i++) mono[i] = 0.4 * Math.sin(i * 0.05) + 0.3 * Math.sin(i * 0.31) * Math.sin(i * 0.0004);
+    state.dt = (p.half ? 2 : 1) * 60 / p.fps;
+    const N = 60;
+    let enc = null;
+    try {
+      setRatio(state.ratio, p.short);
+      const cfg = { codec: WC_STR[codec.id], width: p.w, height: p.h, bitrate: p.bps, framerate: p.fps, latencyMode: val("xLat") === "realtime" ? "realtime" : "quality", hardwareAcceleration: hwForced() ? "prefer-hardware" : val("xHw") };
+      const sup = await VideoEncoder.isConfigSupported(cfg);
+      if (!sup.supported) throw new Error("tu equipo no puede codificar con estos ajustes");
+      const frame = (i) => { offlineFrame(mono, sr, 1 + i / p.fps, state.dt); state.curTime = 1 + i / p.fps; render(); };
+      for (let i = 0; i < 6; i++) frame(i); // calentamiento
+      const flushGpu = () => { const v = new VideoFrame(canvas, { timestamp: 0 }); v.close(); };
+
+      out.textContent = "Midiendo dibujo…";
+      await yieldUI();
+      let t = performance.now();
+      for (let i = 0; i < N; i++) { frame(i); flushGpu(); if (i % 8 === 7) await yieldUI(); }
+      const drawMs = (performance.now() - t) / N;
+
+      out.textContent = "Midiendo codificador…";
+      await yieldUI();
+      let encErr = null;
+      enc = new VideoEncoder({ output: () => {}, error: (e) => { encErr = e; } });
+      enc.configure(cfg);
+      frame(0);
+      const ts = (i) => Math.round((i * 1e6) / p.fps);
+      const pump = async (n, each) => {
+        for (let i = 0; i < n; i++) {
+          if (encErr) throw encErr;
+          if (each) frame(i);
+          const vf = new VideoFrame(canvas, { timestamp: ts(i) });
+          enc.encode(vf, { keyFrame: i % (p.fps * 2) === 0 });
+          vf.close();
+          while (enc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 1));
+        }
+        await enc.flush();
+      };
+      t = performance.now();
+      await pump(N, false);
+      const encMs = (performance.now() - t) / N;
+      enc.close(); enc = null;
+
+      out.textContent = "Midiendo todo junto…";
+      await yieldUI();
+      enc = new VideoEncoder({ output: () => {}, error: (e) => { encErr = e; } });
+      enc.configure(cfg);
+      t = performance.now();
+      await pump(N, true);
+      const allMs = (performance.now() - t) / N;
+      enc.close(); enc = null;
+
+      const mult = p.half ? 2 : 1;
+      const f = (ms) => (1000 / ms).toFixed(0);
+      const bottleneck = drawMs > encMs * 1.15 ? "el dibujo (tu CPU/GPU dibujando el canvas)" : encMs > drawMs * 1.15 ? "el codificador de vídeo" : "ambos están igualados";
+      out.innerHTML = `<b>Resultado a ${p.w}×${p.h}</b> (${codec.id.toUpperCase()}, ${hwForced() ? "GPU" : "codificador del sistema"})<br>` +
+        `Solo dibujar: <b>${drawMs.toFixed(1)} ms</b> (${f(drawMs)} fps) · Solo codificar: <b>${encMs.toFixed(1)} ms</b> (${f(encMs)} fps)<br>` +
+        `Todo junto: <b>${allMs.toFixed(1)} ms</b> → <b>${(Number(f(allMs)) * mult).toFixed(0)} fps</b> de vídeo${mult > 1 ? " (con fotogramas repetidos)" : ""} · ${(Number(f(allMs)) * mult / p.fps).toFixed(2)}× tiempo real<br>` +
+        `Límite: <b>${bottleneck}</b>.` +
+        (Number(f(allMs)) * mult < p.fps ? `<br>Con estos ajustes no llegas a ${p.fps} fps estables: baja resolución o fps, o prueba «Velocidad máxima».` : `<br>Llegas a ${p.fps} fps con margen.`);
+    } catch (err) {
+      out.textContent = "No se pudo medir: " + ((err && err.message) || err);
+    }
+    try { if (enc) enc.close(); } catch (_) { /* ya cerrado */ }
+    state.offline = false; state.exporting = false; state.dt = 1;
+    setRatio(state.ratio); state.smoothed = null;
+    btn.disabled = false; $("xStart").disabled = false;
+  }
+  $("xBench").addEventListener("click", runBench);
+
   async function decodeSong() {
     if (!state.fileBuf) throw new Error("El audio aún se está leyendo; espera un segundo y reintenta.");
     return await state.audioCtx.decodeAudioData(state.fileBuf.slice(0));
@@ -1622,34 +1702,44 @@
     if (state.exporting || state.batchRun) return;
     const files = state.batch;
     if (!(files && files.length > 1)) return runExport();
+    let origT = null, origA = null;
     try {
       if (val("xBatch") === "merge") {
         $("batchTag").hidden = false; $("batchTag").textContent = "Uniendo audios…";
         $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
         const merged = await mergeBatch(files);
-        $("title").value = "Lote";
+        origT = $("title").value; origA = $("artist").value; const tm = val("xBatchText");
+        $("title").value = tm === "none" ? "" : tm === "keep" ? origT : "Lote";
+        if (tm === "none") $("artist").value = "";
+        state.outName = "Lote";
         await loadAudio(merged, true); await waitReady();
         $("batchTag").hidden = true; $("xProgressWrap").hidden = true; $("exportBody").hidden = false;
         state.batch = [];
-        return runExport();
+        try { await runExport(); } finally { state.outName = null; $("title").value = origT; $("artist").value = origA; origT = null; }
+        return;
       }
       state.batchRun = { i: 0, n: files.length }; state.batchDir = null;
       let okN = 0;
+      origT = $("title").value; origA = $("artist").value; const tm = val("xBatchText");
       for (let i = 0; i < files.length; i++) {
         state.batchRun.i = i;
-        $("title").value = files[i].name.replace(/\.[^.]+$/, "");
+        const base = files[i].name.replace(/\.[^.]+$/, "");
+        state.outName = base;
+        $("title").value = tm === "none" ? "" : tm === "keep" ? origT : base;
+        $("artist").value = tm === "none" ? "" : origA;
         await loadAudio(files[i], true); await waitReady();
         $("batchTag").hidden = false; $("batchTag").textContent = `Lote ${i + 1}/${files.length} · ${files[i].name}`;
         await runExport();
         if (state.exportResult !== "ok") break;
         okN++;
       }
-      state.batchRun = null; $("batchTag").hidden = true;
+      state.batchRun = null; state.outName = null; $("title").value = origT; $("artist").value = origA; $("batchTag").hidden = true;
       if (state.exportResult !== "fail" && $("exportDlg").open) $("exportDlg").close();
       if (okN === files.length) toast(`Lote completado: ${okN} vídeos exportados.`, "ok");
       else if (!state.cancelled && state.exportResult !== "fail") toast(`Lote detenido tras ${okN} de ${files.length}.`);
     } catch (err) {
-      state.batchRun = null; $("batchTag").hidden = true;
+      state.batchRun = null; state.outName = null; $("batchTag").hidden = true;
+      if (origT !== null) { $("title").value = origT; $("artist").value = origA; }
       $("xProgressWrap").hidden = true; $("exportBody").hidden = false;
       showExportError(err);
     }
@@ -1691,7 +1781,7 @@
     state, toast, showView, desktop,
     loadAudio: (f) => { showView("visualizer"); return loadAudio(f); },
     getMB: () => loadMB(),
-    _prof: { render, setRatio, ensureLayers },
+    _prof: { render, setRatio, ensureLayers, offline: (st, i) => { if (!window.__mono) window.__mono = new Float32Array(48000 * 6).map((_, k) => Math.sin(k * 0.05) * 0.5); offlineFrame(window.__mono, 48000, 1 + i / 60, 1); } },
     saveBlob, isNative,
   };
 

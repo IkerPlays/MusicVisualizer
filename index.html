@@ -610,9 +610,21 @@ npm run dist       # generar instalador para tu sistema</pre>
             <option value="merge">Un solo vídeo con todas las canciones seguidas</option>
           </select>
           <div class="dim" id="batchList" style="font-size:12px;margin-top:4px"></div>
+          <label for="xBatchText" style="margin-top:10px;display:block">Texto en cada vídeo</label>
+          <select id="xBatchText" class="select w100">
+            <option value="name">Nombre de cada archivo como título</option>
+            <option value="none">Sin texto (ni título ni artista)</option>
+            <option value="keep">Mi título y artista actuales, iguales en todos</option>
+          </select>
+          <div class="dim" style="font-size:12px;margin-top:4px">Colores, estilo, posición del texto, cover, letra, formato, fps y calidad se aplican igual a todos los vídeos del lote.</div>
         </div>
         <div class="summary" id="xSummary"></div>
         <div class="warn" id="xWarn" hidden></div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" id="xBench">⚡ Probar rendimiento de mi equipo</button>
+          <span class="dim" style="font-size:12px">Mide dibujo y codificación con estos ajustes (unos segundos).</span>
+        </div>
+        <div class="summary" id="xBenchOut" hidden></div>
         <p class="note" id="xNote">Se renderiza fotograma a fotograma (no en tiempo real), así que no se pierden frames. La velocidad depende de tu GPU/CPU. En Chrome y Edge se guarda directo a disco.</p>
       </div>
 
