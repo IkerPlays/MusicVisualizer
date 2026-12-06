@@ -205,6 +205,29 @@
       </section>
 
       <section class="card">
+        <h2>Letra (LRC)</h2>
+        <div class="row"><label>Archivo .lrc</label>
+          <span class="inline">
+            <label class="btn btn-ghost btn-sm">Subir<input type="file" id="lrcFile" accept=".lrc,.txt,text/plain" hidden /></label>
+            <button class="btn btn-ghost btn-sm" id="lrcRemove" style="display:none">Quitar</button>
+          </span>
+        </div>
+        <div id="lrcOpts" style="display:none">
+          <div class="row"><label>Posición</label>
+            <select id="lrcPos" class="select">
+              <option value="bottom" selected>Abajo</option>
+              <option value="middle">Centro</option>
+              <option value="top">Arriba</option>
+            </select>
+          </div>
+          <div class="row"><label>Tamaño</label><span class="rng"><input type="range" id="lrcSize" min="0.5" max="2" step="0.05" value="1" /><span class="val" data-for="lrcSize"></span></span></div>
+          <div class="row"><label>Mostrar línea siguiente</label><input type="checkbox" id="lrcNext" checked /></div>
+          <div class="row"><label>Desfase (s)</label><span class="rng"><input type="range" id="lrcOffset" min="-5" max="5" step="0.1" value="0" /><span class="val" data-for="lrcOffset"></span></span></div>
+        </div>
+        <p class="note mt8">Letras sincronizadas: formato <code>[mm:ss.xx] texto</code>. Se dibujan en el vídeo exportado.</p>
+      </section>
+
+      <section class="card">
         <h2>Texto</h2>
         <input type="text" id="title" class="input" placeholder="Título de la canción" />
         <input type="text" id="artist" class="input" placeholder="Artista" />

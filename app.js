@@ -123,7 +123,7 @@
 
   /* ---------- Ajustes persistentes ---------- */
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
-    "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
+    "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
     "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "vol"];
   const LS_KEY = "mvl-settings-v6";
@@ -597,6 +597,17 @@
     mctx.fillRect(0, 0, W, H);
   }
 
+  // Solo traza el camino (sin rellenar): para clip, stroke o fill posterior
+  function roundedPath(x, y, w, h, r) {
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
   function roundRect(x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -934,6 +945,65 @@
     ctx.restore();
   }
 
+
+  /* ---------- Letra sincronizada (LRC) ---------- */
+  function parseLrc(text) {
+    const out = [];
+    let offset = 0;
+    for (const raw of text.split(/\r?\n/)) {
+      const off = /^\[offset:\s*(-?\d+)\]/i.exec(raw.trim());
+      if (off) { offset = parseInt(off[1], 10) / 1000; continue; }
+      const tags = [...raw.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+      if (!tags.length) continue;
+      const line = raw.replace(/\[[^\]]*\]/g, "").trim();
+      for (const t of tags) out.push({ t: parseInt(t[1], 10) * 60 + parseFloat(t[2].replace(":", ".")) + offset, text: line });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+  $("lrcFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    const lines = parseLrc(await f.text());
+    if (!lines.length) { toast("No se encontraron líneas con tiempo en ese archivo.", "error"); return; }
+    state.lyrics = lines;
+    $("lrcOpts").style.display = ""; $("lrcRemove").style.display = "";
+    toast(`Letra cargada: ${lines.length} líneas`, "ok");
+  });
+  $("lrcRemove").addEventListener("click", () => {
+    state.lyrics = null;
+    $("lrcOpts").style.display = "none"; $("lrcRemove").style.display = "none";
+  });
+  function drawLyrics() {
+    const L = state.lyrics;
+    if (!L || !L.length) return;
+    const t = (state.curTime || 0) - num("lrcOffset");
+    let lo = 0, hi = L.length - 1, idx = -1;
+    while (lo <= hi) { const mid = (lo + hi) >> 1; if (L[mid].t <= t) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+    if (idx < 0) return;
+    const W = canvas.width, H = canvas.height;
+    const fs = Math.round(Math.min(W, H) * 0.05 * num("lrcSize"));
+    const pos = val("lrcPos");
+    const y = pos === "top" ? H * 0.16 : pos === "middle" ? H * 0.5 : H * 0.93 - fs * (num("lrcSize") > 0 && $("lrcNext").checked ? 1.3 : 0);
+    const fam = `"${val("font")}", sans-serif`;
+    const since = t - L[idx].t;
+    const fade = Math.min(1, since / 0.25);
+    ctx.save();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 0;
+    ctx.fillStyle = val("textColor");
+    ctx.globalAlpha = fade;
+    ctx.font = `700 ${fs}px ${fam}`;
+    if (L[idx].text) ctx.fillText(L[idx].text, W / 2, y + (1 - fade) * fs * 0.25, W * 0.9);
+    if ($("lrcNext").checked && idx + 1 < L.length && L[idx + 1].text) {
+      ctx.globalAlpha = 0.45;
+      ctx.font = `500 ${Math.round(fs * 0.62)}px ${fam}`;
+      ctx.fillText(L[idx + 1].text, W / 2, y + fs * 1.05, W * 0.9);
+    }
+    ctx.restore();
+  }
+
   function drawText() {
     const W = canvas.width, H = canvas.height;
     const title = val("title"), artist = val("artist");
@@ -973,6 +1043,7 @@
     drawVignette();
     drawCover();
     drawText();
+    drawLyrics();
     drawProgress();
   }
 
