@@ -814,13 +814,20 @@
       const path = `MusicVisualizer/${name}`;
       const CH = 3 * 1024 * 1024; // múltiplo de 3 -> base64 sin relleno entre trozos
       const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
-      try { await FS.deleteFile({ path, directory: "EXTERNAL" }); } catch (_) {}
-      for (let off = 0; off < blob.size; off += CH) {
-        const data = b64(await blob.slice(off, off + CH).arrayBuffer());
-        if (off === 0) await FS.writeFile({ path, data, directory: "EXTERNAL", recursive: true });
-        else await FS.appendFile({ path, data, directory: "EXTERNAL" });
+      let uri = null, lastErr = null;
+      for (const directory of ["EXTERNAL", "DATA"]) { // si una carpeta falla se prueba la siguiente
+        try {
+          try { await FS.deleteFile({ path, directory }); } catch (_) {}
+          for (let off = 0; off < blob.size; off += CH) {
+            const data = b64(await blob.slice(off, off + CH).arrayBuffer());
+            if (off === 0) await FS.writeFile({ path, data, directory, recursive: true });
+            else await FS.appendFile({ path, data, directory });
+          }
+          uri = (await FS.getUri({ path, directory })).uri;
+          break;
+        } catch (e) { lastErr = e; }
       }
-      const { uri } = await FS.getUri({ path, directory: "EXTERNAL" });
+      if (!uri) throw lastErr || new Error("no se pudo escribir el archivo");
       if (cap.Plugins.Share) { try { await cap.Plugins.Share.share({ title: name, url: uri, dialogTitle: "Guardar o compartir" }); } catch (_) {} }
       return uri;
     }
@@ -833,6 +840,18 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     return name;
   }
+  function showExportError(err) {
+    // El diálogo se queda abierto con el error visible (en el móvil un aviso que desaparece no se llega a leer)
+    $("xProgressWrap").hidden = true;
+    $("exportBody").hidden = false;
+    $("xStart").disabled = false;
+    $("xStart").textContent = "Reintentar exportación";
+    $("xWarn").hidden = false;
+    $("xWarn").textContent = "La exportación falló: " + ((err && err.message) || err) + ". Prueba con menos resolución/fps u otro códec.";
+    toast("La exportación falló. Mira el aviso del diálogo.", "error");
+  }
+  window.addEventListener("error", (e) => { try { toast("Error: " + (e.message || e.error), "error"); } catch (_) {} });
+  window.addEventListener("unhandledrejection", (e) => { try { toast("Error: " + ((e.reason && e.reason.message) || e.reason), "error"); } catch (_) {} });
   let wakeLock = null;
   async function keepAwake(on) {
     try {
@@ -940,6 +959,10 @@
       $("xStart").disabled = !enc.length;
       if (!enc.length && !warns.length) warns.push(`Tu equipo no puede codificar ${p.w}×${p.h} a ${p.fps} fps con ningún códec. Baja la resolución o los fps.`);
     }
+    if (!desktop) {
+      const m = /Chrome\/([\d.]+)/.exec(navigator.userAgent);
+      warns.push(`Diagnóstico: ${isNative ? "app Android" : "navegador"} · Chrome/WebView ${m ? m[1] : "?"} · VideoEncoder ${typeof VideoEncoder !== "undefined" ? "sí" : "NO"} · AudioEncoder ${typeof AudioEncoder !== "undefined" ? "sí" : "NO"} · códecs de vídeo disponibles: ${$("xCodec").options.length}${isNative ? " · guardado nativo " + (cap.Plugins && cap.Plugins.Filesystem ? "sí" : "NO") : ""}`);
+    }
     if (!desktop && typeof AudioEncoder === "undefined") warns.push("Este navegador no puede codificar audio: el vídeo saldrá sin sonido. Actualiza Android System WebView / Chrome.");
     if (p.short >= 4320) warns.push("8K: el soporte depende de tu GPU y navegador. Si ves el códec en la lista, tu equipo puede intentarlo, pero tardará bastante.");
     if (mb > 2000 && !window.showSaveFilePicker) warns.push("El archivo será grande y este navegador lo guarda en memoria al terminar. Usa Chrome o Edge para escribir directo a disco.");
@@ -1016,7 +1039,7 @@
     if (!outPath) return;
 
     state.exporting = true; state.cancelled = false;
-    document.body.classList.add("exporting"); keepAwake(true);
+    if (!isNative) document.body.classList.add("exporting"); keepAwake(true);
     $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
     $("xStart").disabled = true; $("xCancel").textContent = "Cancelar exportación";
     $("btnExport").disabled = true;
@@ -1090,9 +1113,8 @@
     state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting"); keepAwake(false);
     setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
     $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
-    $("exportDlg").close();
-    if (failed) toast("La exportación falló: " + (failed.message || failed), "error");
-    else if (state.cancelled) toast("Exportación cancelada.");
+    if (failed) showExportError(failed);
+    else { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
   }
   $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); updateSummary(); });
 
@@ -1133,7 +1155,7 @@
     const ext = codec.container;
     const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
     let fileHandle = null;
-    if (window.showSaveFilePicker) {
+    if (window.showSaveFilePicker && !isNative) {
       try {
         fileHandle = await window.showSaveFilePicker({
           suggestedName: fileName,
@@ -1146,7 +1168,7 @@
     }
 
     state.exporting = true;
-    document.body.classList.add("exporting"); keepAwake(true);
+    if (!isNative) document.body.classList.add("exporting"); keepAwake(true);
     state.cancelled = false;
     $("exportBody").hidden = true;
     $("xProgressWrap").hidden = false;
@@ -1159,9 +1181,11 @@
     txt.textContent = "Cargando codificador y decodificando audio…";
 
     const prevCanvas = [canvas.width, canvas.height];
-    let output = null, writable = null, failed = null;
+    let output = null, writable = null, failed = null, stage = "inicio";
     try {
+      stage = "cargar el codificador (mediabunny)";
       const m = await loadMB();
+      stage = "decodificar el audio";
       const song = await decodeSong();
       const sr = song.sampleRate;
       const nCh = Math.min(2, song.numberOfChannels);
@@ -1174,7 +1198,7 @@
         for (let i = 0; i < totalSamples; i++) mono[i] += d[i] / song.numberOfChannels;
       }
 
-      // destino
+      stage = "preparar el archivo de salida";
       let target;
       if (fileHandle) {
         writable = await fileHandle.createWritable();
@@ -1185,9 +1209,11 @@
       const format = ext === "mp4" ? new m.Mp4OutputFormat() : new m.WebMOutputFormat();
       output = new m.Output({ format, target });
 
+      stage = "crear el codificador de vídeo";
       const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, hardwareAcceleration: hwForced() ? "prefer-hardware" : val("xHw") });
       output.addVideoTrack(video, { frameRate: p.fps });
 
+      stage = "crear el codificador de audio";
       const audioCodec = await m.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), { numberOfChannels: nCh, sampleRate: sr });
       let asrc = null;
       if (audioCodec) {
@@ -1203,7 +1229,9 @@
       smoothMag.fill(0);
       state.bassFlash = 0;
 
+      stage = "iniciar la salida";
       await output.start();
+      stage = "renderizar y codificar fotogramas";
 
       const totalFrames = Math.ceil(p.dur * p.fps);
       const t0 = performance.now();
@@ -1256,12 +1284,14 @@
         if (writable) { try { await writable.abort(); } catch (_) {} }
       } else {
         txt.textContent = "Finalizando archivo…";
+        stage = "finalizar el archivo";
         await feedAudio(Infinity);
         video.close();
         if (asrc) asrc.close();
         await output.finalize();
         if (!fileHandle) {
           const blob = new Blob([target.buffer], { type: ext === "mp4" ? "video/mp4" : "video/webm" });
+          stage = "guardar el archivo";
           await saveBlob(blob, fileName);
           toast(isNative ? `Vídeo guardado (${(blob.size / 1e6).toFixed(1)} MB) en Android/data/com.ikerplays.musicvisualizer/files/MusicVisualizer/${fileName}` : `Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
         } else {
@@ -1269,7 +1299,7 @@
         }
       }
     } catch (err) {
-      failed = err;
+      failed = new Error(`falló al ${stage}: ${(err && err.message) || err}`);
       try { if (output) await output.cancel(); } catch (_) {}
       if (writable) { try { await writable.abort(); } catch (_) {} }
     }
@@ -1284,10 +1314,8 @@
     audio.currentTime = 0;
     $("btnExport").disabled = false;
     $("xCancel").textContent = "Cancelar";
-    $("exportDlg").close();
-
-    if (failed) toast("La exportación falló: " + (failed.message || failed) + ". Prueba con menos resolución/fps u otro códec.", "error");
-    else if (state.cancelled) toast("Exportación cancelada.");
+    if (failed) showExportError(failed);
+    else { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
   });
 
   /* ---------- Imagen central ---------- */
