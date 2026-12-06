@@ -470,6 +470,21 @@ npm run dist       # generar instalador para tu sistema</pre>
   </main>
 
   <!-- ============ MODAL EXPORTAR ============ -->
+  <dialog id="verDlg" class="modal">
+    <form method="dialog" onsubmit="return false">
+      <header class="modal-head">
+        <h3>Versiones de la app</h3>
+        <button type="button" class="x" id="verClose" aria-label="Cerrar">×</button>
+      </header>
+      <div class="modal-body">
+        <p class="dim" style="font-size:13px">Instala cualquier versión publicada, más nueva o más vieja. Se descarga el instalador de tu sistema y se abre.</p>
+        <div id="verList" style="display:grid;gap:8px;max-height:50vh;overflow:auto"></div>
+        <div class="dim" id="verStatus" style="font-size:12px"></div>
+      </div>
+      <footer class="modal-foot"><button type="button" class="btn" id="verRefresh">Recargar lista</button></footer>
+    </form>
+  </dialog>
+
   <dialog id="exportDlg" class="modal">
     <form method="dialog" id="exportForm" onsubmit="return false">
       <header class="modal-head">

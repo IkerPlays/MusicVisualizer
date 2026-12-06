@@ -1722,6 +1722,50 @@
     $("appVer").style.cursor = "pointer";
     $("appVer").title = "Buscar actualizaciones";
     $("appVer").addEventListener("click", () => { toast("Buscando actualizaciones…"); desktop.updateCheck(); });
+    $("appVer").title = "Clic: buscar actualizaciones";
+    const vb = document.createElement("button");
+    vb.className = "btn btn-sm"; vb.textContent = "Versiones"; vb.style.marginLeft = "8px";
+    vb.title = "Instalar una versión más nueva o más vieja";
+    $("appVer").insertAdjacentElement("afterend", vb);
+    const platRe = desktop.platform === "win32" ? /Setup\.exe$/i : desktop.platform === "darwin" ? /\.dmg$/i : /\.AppImage$/i;
+    async function loadVersions() {
+      $("verStatus").textContent = "Cargando versiones…"; $("verList").innerHTML = "";
+      try {
+        const r = await fetch("https://api.github.com/repos/IkerPlays/MusicVisualizer/releases?per_page=40", { headers: { Accept: "application/vnd.github+json" } });
+        if (!r.ok) throw new Error("GitHub respondió " + r.status);
+        const rels = await r.json();
+        const n = (v) => parseInt(String(v).split(".").pop(), 10) || 0;
+        let shown = 0;
+        rels.forEach((rel) => {
+          const asset = (rel.assets || []).find((x) => platRe.test(x.name) && (desktop.platform !== "darwin" || x.name.includes(desktop.arch === "arm64" ? "arm64" : "x64")));
+          if (!asset) return;
+          shown++;
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;align-items:center;gap:10px;justify-content:space-between;padding:8px 10px;border:1px solid var(--border);border-radius:8px";
+          const cur = n(rel.tag_name) === n(APP_VER);
+          const rel_ = n(rel.tag_name) > n(APP_VER) ? "más nueva" : cur ? "instalada" : "más vieja";
+          row.innerHTML = `<div><b>${rel.tag_name}</b> <span class="dim" style="font-size:12px">· ${new Date(rel.published_at).toLocaleDateString()} · ${rel_} · ${(asset.size / 1e6).toFixed(0)} MB</span></div>`;
+          const b = document.createElement("button");
+          b.className = "btn btn-sm" + (rel_ === "más nueva" ? " btn-primary" : ""); b.textContent = cur ? "Reinstalar" : "Instalar";
+          b.addEventListener("click", async () => {
+            if (state.exporting) { toast("Espera a que termine la exportación.", "error"); return; }
+            if (!window.confirm(`Se descargará e instalará ${rel.tag_name}. La app se cerrará al abrir el instalador. ¿Continuar?`)) return;
+            document.querySelectorAll("#verList button").forEach((x) => (x.disabled = true));
+            $("verStatus").textContent = `Descargando ${rel.tag_name}…`;
+            const res = await desktop.installVersion(asset.browser_download_url, asset.name);
+            if (!res.ok) { $("verStatus").textContent = "Error: " + res.error; document.querySelectorAll("#verList button").forEach((x) => (x.disabled = false)); }
+            else $("verStatus").textContent = res.opened ? "Abierto en el navegador." : "Instalador abierto.";
+          });
+          row.appendChild(b);
+          $("verList").appendChild(row);
+        });
+        $("verStatus").textContent = shown ? `${shown} versiones disponibles para tu sistema.` : "No hay versiones publicadas para tu sistema.";
+      } catch (err) { $("verStatus").textContent = "No se pudo cargar la lista: " + ((err && err.message) || err); }
+    }
+    vb.addEventListener("click", () => { $("verDlg").showModal(); loadVersions(); });
+    $("verClose").addEventListener("click", () => $("verDlg").close());
+    $("verRefresh").addEventListener("click", loadVersions);
+    if (desktop.onInstallProgress) desktop.onInstallProgress((pc) => { $("verStatus").textContent = `Descargando… ${pc}%`; });
     $("updateLink").addEventListener("click", (e) => {
       if (!updReady) return;
       e.preventDefault();

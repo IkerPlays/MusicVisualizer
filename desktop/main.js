@@ -1,6 +1,7 @@
 "use strict";
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, Menu } = require("electron");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { setupUpdater } = require("./updater");
 
@@ -137,6 +138,40 @@ ipcMain.handle("mvl:fileClose", async (_e, id, discard) => {
   try { await f.fh.close(); } catch (err) { return { ok: false, error: String(err.message || err) }; }
   if (discard) { try { await fs.promises.unlink(f.path); } catch (_) {} }
   return { ok: true };
+});
+
+// Instala una versión concreta (más nueva o más vieja): descarga el instalador y lo abre.
+ipcMain.handle("mvl:installVersion", async (_e, url, name) => {
+  try {
+    if (!/^https:\/\/github\.com\/IkerPlays\/MusicVisualizer\/releases\/download\//.test(String(url))) return { ok: false, error: "URL no permitida" };
+    if (process.platform === "darwin") { shell.openExternal(url); return { ok: true, opened: true }; }
+    const dir = process.platform === "win32" ? os.tmpdir() : app.getPath("downloads");
+    const file = path.join(dir, path.basename(String(name || "MusicVisualizer-installer")).replace(/[^\w.\-]+/g, "_"));
+    const res = await require("electron").net.fetch(url);
+    if (!res.ok || !res.body) return { ok: false, error: "Descarga fallida (HTTP " + res.status + ")" };
+    const total = Number(res.headers.get("content-length")) || 0;
+    const out = fs.createWriteStream(file);
+    let got = 0, lastSent = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!out.write(Buffer.from(value))) await new Promise((r) => out.once("drain", r));
+      got += value.length;
+      const now = Date.now();
+      if (total && now - lastSent > 200 && win && !win.isDestroyed()) { lastSent = now; win.webContents.send("mvl:installProgress", Math.round((got / total) * 100)); }
+    }
+    await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
+    if (process.platform === "win32") {
+      const err = await shell.openPath(file);
+      if (err) return { ok: false, error: err };
+      setTimeout(() => app.quit(), 1500); // el instalador reemplaza la app: la cerramos
+    } else {
+      try { fs.chmodSync(file, 0o755); } catch (_) {}
+      shell.showItemInFolder(file);
+    }
+    return { ok: true, file };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
 
 ipcMain.handle("mvl:updateInstall", () => { if (updater) updater.install(); return true; });
