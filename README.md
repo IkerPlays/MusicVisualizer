@@ -25,11 +25,7 @@ npm run dist       # instalador para tu sistema (carpeta desktop/dist)
 npm test           # prueba del exportador FFmpeg (necesita ffprobe en el PATH)
 ```
 
-Los instaladores oficiales se generan con GitHub Actions al subir una etiqueta:
-
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+Los instaladores se generan solos con GitHub Actions en cada push a `main`: compila Windows, macOS (Apple Silicon e Intel) y Linux, y publica una release `v1.0.<n>` con los archivos.
 
 La pestaña **Descargar app** de la web enlaza con la última release.
 
