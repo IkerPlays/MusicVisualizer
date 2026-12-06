@@ -552,6 +552,15 @@ npm run dist       # generar instalador para tu sistema</pre>
               <option value="prefer-software">Preferir CPU</option>
             </select>
           </div>
+          <div class="field">
+            <label for="xGpu">Límite de uso de GPU</label>
+            <select id="xGpu" class="select w100">
+              <option value="100">100 % (máxima velocidad)</option>
+              <option value="90" selected>90 % (recomendado, como CapCut)</option>
+              <option value="75">75 % (equipo más fresco)</option>
+              <option value="50">50 % (en segundo plano)</option>
+            </select>
+          </div>
           <div class="field" id="fEngine" hidden>
             <label for="xEngine">Motor (escritorio)</label>
             <select id="xEngine" class="select w100">

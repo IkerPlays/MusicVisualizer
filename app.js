@@ -125,7 +125,7 @@
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
     "bgFx", "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
-    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "vol"];
+    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "xGpu", "vol"];
   const LS_KEY = "mvl-settings-v6";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
@@ -1363,6 +1363,20 @@
     return new Uint8Array(mctx.getImageData(0, 0, w, h).data.buffer);
   }
 
+  // Regulador de uso: tras cada fotograma espera work*(1/u-1) ms, así la GPU trabaja ~u % del tiempo.
+  function makeThrottle() {
+    const u = Math.min(1, Math.max(0.3, (parseInt(val("xGpu"), 10) || 100) / 100));
+    let last = performance.now();
+    return async function throttle() {
+      const now = performance.now();
+      if (u < 1) {
+        const idle = (now - last) * (1 / u - 1);
+        if (idle >= 1) await new Promise((r) => setTimeout(r, Math.min(idle, 250)));
+      }
+      last = performance.now();
+    };
+  }
+
   async function exportWithFfmpeg(p, codec) {
     const list = (state.ffEnc && state.ffEnc[codec.id]) || [];
     const pref = val("xHw");
@@ -1407,8 +1421,10 @@
       const t0 = performance.now();
       let lastUI = 0, inflight = Promise.resolve({ ok: true });
       let rollT = t0, rollI = 0, rollFps = 0, lastBuf = null;
+      const throttle = makeThrottle();
       for (let i = 0; i < total; i++) {
         if (state.cancelled) break;
+        await throttle();
         const t = i / p.fps;
         let buf;
         if (p.half && (i & 1) && lastBuf) buf = lastBuf; // repite el fotograma anterior sin dibujar ni leer la GPU
@@ -1590,9 +1606,11 @@
       };
 
       let pend = Promise.resolve(), tDraw = 0, tEnc = 0;
+      const throttle = makeThrottle();
       for (let i = 0; i < totalFrames; i++) {
         if (state.cancelled) break;
         const t = i / p.fps;
+        await throttle();
         const a0 = performance.now();
         await feedAudio(t + 1);
         if (!(p.half && (i & 1))) { // en modo mitad, los fotogramas impares repiten el anterior
