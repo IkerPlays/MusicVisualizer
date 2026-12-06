@@ -521,3 +521,13 @@ body.exporting #canvas { visibility: hidden; }
   #exportDlg { width: 100vw; max-width: 100vw; max-height: 100vh; margin: 0; border-radius: 0; }
 }
 body.is-android { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+
+/* Diálogo de exportación: cabecera y pie fijos, cuerpo con scroll (el botón siempre se ve) */
+.modal[open] { display: flex; flex-direction: column; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+.modal[open] > form { display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto; }
+.modal-head, .modal-foot { flex: 0 0 auto; }
+#exportBody, #xProgressWrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+[hidden] { display: none !important; }
+@media (max-width: 700px) {
+  #exportDlg[open] { max-height: 100vh; max-height: 100dvh; height: 100dvh; }
+}

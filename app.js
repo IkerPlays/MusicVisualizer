@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $("canvas");
-  const mctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  const mctx = canvas.getContext("2d", { alpha: false });
   let ctx = mctx; // contexto activo (principal o capa del visualizador)
   const audio = $("audio");
 
@@ -857,7 +857,7 @@
     MB = await import("./vendor/mediabunny.min.mjs");
     return MB;
   }
-  const hasWebCodecs = () => typeof VideoEncoder !== "undefined" && typeof AudioEncoder !== "undefined";
+  const hasWebCodecs = () => typeof VideoEncoder !== "undefined";
 
   function exportParams() {
     const short = parseInt(val("xRes"), 10);
@@ -940,6 +940,7 @@
       $("xStart").disabled = !enc.length;
       if (!enc.length && !warns.length) warns.push(`Tu equipo no puede codificar ${p.w}×${p.h} a ${p.fps} fps con ningún códec. Baja la resolución o los fps.`);
     }
+    if (!desktop && typeof AudioEncoder === "undefined") warns.push("Este navegador no puede codificar audio: el vídeo saldrá sin sonido. Actualiza Android System WebView / Chrome.");
     if (p.short >= 4320) warns.push("8K: el soporte depende de tu GPU y navegador. Si ves el códec en la lista, tu equipo puede intentarlo, pero tardará bastante.");
     if (mb > 2000 && !window.showSaveFilePicker) warns.push("El archivo será grande y este navegador lo guarda en memoria al terminar. Usa Chrome o Edge para escribir directo a disco.");
     $("xWarn").hidden = warns.length === 0;
@@ -1262,7 +1263,7 @@
         if (!fileHandle) {
           const blob = new Blob([target.buffer], { type: ext === "mp4" ? "video/mp4" : "video/webm" });
           await saveBlob(blob, fileName);
-          toast(`Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
+          toast(isNative ? `Vídeo guardado (${(blob.size / 1e6).toFixed(1)} MB) en Android/data/com.ikerplays.musicvisualizer/files/MusicVisualizer/${fileName}` : `Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
         } else {
           toast(`Vídeo guardado: ${fileHandle.name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`, "ok");
         }

@@ -1,5 +1,5 @@
 // Service worker: la app funciona sin conexión tras la primera visita.
-const CACHE = "mvl-v7";
+const CACHE = "mvl-v8";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "studio.js", "download.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/favicon.png", "vendor/mediabunny.min.mjs"];
 
