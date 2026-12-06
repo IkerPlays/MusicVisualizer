@@ -125,7 +125,7 @@
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
     "bgFx", "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
-    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xGpu", "vol"];
+    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xGpu", "xLat", "vol"];
   const LS_KEY = "mvl-settings-v6";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
@@ -305,8 +305,10 @@
   }
   function setRatioUI(r) {
     document.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x.dataset.ratio === r));
+    if ($("xRatio")) $("xRatio").value = r;
     setRatio(r);
   }
+  $("xRatio").addEventListener("input", () => { if (!state.exporting) { setRatioUI(val("xRatio")); saveSettings(); updateSummary(); } });
   $("styleGrid").addEventListener("click", (e) => {
     const b = e.target.closest(".style-btn");
     if (!b) return;
@@ -1279,7 +1281,7 @@
     const mb = (p.bps * p.dur) / 8 / 1e6;
     const size = mb >= 1000 ? (mb / 1000).toFixed(2) + " GB" : Math.round(mb) + " MB";
     $("xSummary").innerHTML =
-      `Salida: <b>${p.w}×${p.h}</b> · <b>${p.fps} fps</b> · <b>${(p.bps / 1e6).toFixed(1)} Mbps</b><br>` +
+      `Salida: <b>${p.w}×${p.h}</b> (${p.w > p.h ? "horizontal" : p.w < p.h ? "vertical" : "cuadrado"}) · <b>${p.fps} fps</b> · <b>${(p.bps / 1e6).toFixed(1)} Mbps</b><br>` +
       `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>` + estimateHtml(p);
 
     const warns = [];
@@ -1329,10 +1331,10 @@
 
   // Presets rápidos de exportación
   const XP = {
-    yt1080: { res: "1080", fps: "60" },
-    yt4k: { res: "2160", fps: "60" },
-    "4k120": { res: "2160", fps: "120" },
-    fast: { res: "720", fps: "30" },
+    yt1080: { res: "1080", fps: "60", ratio: "16:9" },
+    yt4k: { res: "2160", fps: "60", ratio: "16:9" },
+    "4k120": { res: "2160", fps: "120", ratio: "16:9" },
+    fast: { res: "720", fps: "30", ratio: "16:9" },
     short: { res: "1080", fps: "30", ratio: "9:16" },
     ig: { res: "1080", fps: "30", ratio: "4:5" },
   };
@@ -1499,7 +1501,7 @@
       output = new m.Output({ format, target });
 
       stage = "crear el codificador de vídeo";
-      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, hardwareAcceleration: hwForced() ? "prefer-hardware" : val("xHw") });
+      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, latencyMode: val("xLat") === "realtime" ? "realtime" : "quality", hardwareAcceleration: hwForced() ? "prefer-hardware" : val("xHw") });
       output.addVideoTrack(video, { frameRate: p.fps });
 
       stage = "crear el codificador de audio";
@@ -1536,7 +1538,7 @@
         }
       };
 
-      let pend = Promise.resolve(), tDraw = 0, tEnc = 0;
+      const pends = [], DEPTH = p.w * p.h > 3840 * 2160 * 1.01 ? 2 : 4; let tDraw = 0, tEnc = 0;
       const throttle = makeThrottle();
       for (let i = 0; i < totalFrames; i++) {
         if (state.cancelled) break;
@@ -1551,9 +1553,8 @@
         }
         const a1 = performance.now();
         // add() captura el canvas al instante; así el siguiente fotograma se dibuja mientras éste se codifica
-        const prevAdd = pend;
-        pend = video.add(t, 1 / p.fps);
-        await prevAdd;
+        pends.push(video.add(t, 1 / p.fps));
+        if (pends.length >= DEPTH) await pends.shift();
         tDraw += a1 - a0; tEnc += performance.now() - a1;
 
         const now = performance.now();
@@ -1570,7 +1571,7 @@
           await yieldUI();
         }
       }
-      await pend;
+      await Promise.all(pends);
 
       if (state.cancelled) {
         await output.cancel();
