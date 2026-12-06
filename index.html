@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Music Visualizer — Editor</title>
-  <meta name="description" content="Crea visualizadores de música reactivos al audio y expórtalos en vídeo, directamente en el navegador." />
+  <meta name="description" content="Crea visualizadores de música reactivos al audio y expórtalos en vídeo hasta 8K y 120 fps, directamente en el navegador." />
+  <meta name="theme-color" content="#0a0a10" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -13,15 +14,14 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="brand-logo">
-        <i></i><i></i><i></i><i></i>
-      </span>
+      <span class="brand-logo"><i></i><i></i><i></i><i></i></span>
       <span class="brand-name">Music Visualizer <b>Lab</b></span>
     </div>
     <div class="topbar-actions">
-      <button id="btnExport" class="btn btn-primary" disabled>
-        <span id="exportLabel">Exportar vídeo</span>
-      </button>
+      <button id="btnReset" class="btn btn-ghost btn-sm" title="Restablecer ajustes">Restablecer</button>
+      <button id="btnSnap" class="btn btn-ghost btn-sm" title="Guardar captura PNG" disabled>Captura PNG</button>
+      <button id="btnFull" class="btn btn-ghost btn-sm" title="Pantalla completa (F)">Pantalla completa</button>
+      <button id="btnExport" class="btn btn-primary" disabled title="Exportar vídeo (E)">Exportar vídeo</button>
     </div>
   </header>
 
@@ -43,8 +43,10 @@
         <div class="style-grid" id="styleGrid">
           <button class="style-btn active" data-style="bars">Barras</button>
           <button class="style-btn" data-style="mirror">Espejo</button>
+          <button class="style-btn" data-style="area">Área</button>
           <button class="style-btn" data-style="wave">Onda</button>
           <button class="style-btn" data-style="circle">Circular</button>
+          <button class="style-btn" data-style="ring">Anillo</button>
           <button class="style-btn" data-style="dots">Puntos</button>
           <button class="style-btn" data-style="particles">Partículas</button>
         </div>
@@ -59,12 +61,29 @@
           <button class="seg-btn" data-ratio="4:5">4:5</button>
         </div>
       </section>
+
+      <section class="card">
+        <h2>Temas de color</h2>
+        <div class="chips" id="presets"></div>
+      </section>
+
+      <section class="card hint-card">
+        <h2>Atajos</h2>
+        <ul class="keys">
+          <li><kbd>Espacio</kbd> Play / pausa</li>
+          <li><kbd>←</kbd><kbd>→</kbd> ±5 s</li>
+          <li><kbd>M</kbd> Silenciar</li>
+          <li><kbd>F</kbd> Pantalla completa</li>
+          <li><kbd>E</kbd> Exportar</li>
+        </ul>
+      </section>
     </aside>
 
     <!-- CENTRO -->
     <section class="stage">
       <div class="canvas-wrap" id="canvasWrap">
         <canvas id="canvas" width="1280" height="720"></canvas>
+        <div class="badge mono" id="badge">1280×720</div>
         <div class="empty-hint" id="emptyHint">Sube una canción para empezar</div>
       </div>
 
@@ -76,6 +95,8 @@
         <span class="time mono" id="tCur">0:00</span>
         <input type="range" id="seek" min="0" max="1000" value="0" step="1" disabled />
         <span class="time mono" id="tDur">0:00</span>
+        <button id="btnLoop" class="chip-btn" title="Repetir" aria-pressed="false">Loop</button>
+        <button id="btnMute" class="chip-btn" title="Silenciar (M)" aria-pressed="false">Vol</button>
         <input type="range" id="vol" min="0" max="1" step="0.01" value="1" title="Volumen" />
       </div>
     </section>
@@ -90,30 +111,136 @@
         <div class="row"><label>Fondo</label><input type="color" id="bgColor" value="#0b0b12" /></div>
         <div class="row">
           <label>Imagen de fondo</label>
-          <label class="btn btn-ghost btn-sm">Subir<input type="file" id="bgImage" accept="image/*" hidden /></label>
+          <span class="inline">
+            <label class="btn btn-ghost btn-sm">Subir<input type="file" id="bgImage" accept="image/*" hidden /></label>
+            <button class="btn btn-ghost btn-sm" id="bgRemove" style="display:none">Quitar</button>
+          </span>
         </div>
-        <div class="row" id="rowBgClear" style="display:none">
-          <label>Oscurecer fondo</label><input type="range" id="bgDim" min="0" max="0.9" step="0.05" value="0.35" />
+        <div class="row" id="rowBgDim" style="display:none">
+          <label>Oscurecer fondo</label>
+          <span class="rng"><input type="range" id="bgDim" min="0" max="0.9" step="0.05" value="0.35" /><span class="val" data-for="bgDim"></span></span>
         </div>
       </section>
 
       <section class="card">
         <h2>Reactividad</h2>
-        <div class="row"><label>Sensibilidad</label><input type="range" id="sens" min="0.3" max="3" step="0.05" value="1.2" /></div>
-        <div class="row"><label>Suavizado</label><input type="range" id="smooth" min="0" max="0.95" step="0.01" value="0.78" /></div>
-        <div class="row"><label>Nº de elementos</label><input type="range" id="count" min="16" max="128" step="4" value="64" /></div>
-        <div class="row"><label>Grosor</label><input type="range" id="thick" min="1" max="20" step="1" value="6" /></div>
-        <div class="row"><label>Brillo (glow)</label><input type="range" id="glow" min="0" max="40" step="1" value="14" /></div>
+        <div class="row"><label>Sensibilidad</label><span class="rng"><input type="range" id="sens" min="0.3" max="3" step="0.05" value="1.2" /><span class="val" data-for="sens"></span></span></div>
+        <div class="row"><label>Suavizado</label><span class="rng"><input type="range" id="smooth" min="0" max="0.95" step="0.01" value="0.78" /><span class="val" data-for="smooth"></span></span></div>
+        <div class="row"><label>Nº de elementos</label><span class="rng"><input type="range" id="count" min="16" max="160" step="4" value="64" /><span class="val" data-for="count"></span></span></div>
+        <div class="row"><label>Grosor</label><span class="rng"><input type="range" id="thick" min="1" max="20" step="1" value="6" /><span class="val" data-for="thick"></span></span></div>
+      </section>
+
+      <section class="card">
+        <h2>Efectos</h2>
+        <div class="row"><label>Brillo (glow)</label><span class="rng"><input type="range" id="glow" min="0" max="40" step="1" value="14" /><span class="val" data-for="glow"></span></span></div>
+        <div class="row"><label>Viñeta</label><span class="rng"><input type="range" id="vignette" min="0" max="1" step="0.05" value="0.4" /><span class="val" data-for="vignette"></span></span></div>
+        <div class="row"><label>Pulso del fondo</label><span class="rng"><input type="range" id="bgPulse" min="0" max="1" step="0.05" value="0.4" /><span class="val" data-for="bgPulse"></span></span></div>
+        <div class="row"><label>Flash en graves</label><span class="rng"><input type="range" id="flash" min="0" max="1" step="0.05" value="0.2" /><span class="val" data-for="flash"></span></span></div>
       </section>
 
       <section class="card">
         <h2>Texto</h2>
         <input type="text" id="title" class="input" placeholder="Título de la canción" />
         <input type="text" id="artist" class="input" placeholder="Artista" />
+        <div class="row"><label>Fuente</label>
+          <select id="font" class="select">
+            <option value="Inter">Inter</option>
+            <option value="JetBrains Mono">JetBrains Mono</option>
+            <option value="Georgia">Georgia (serif)</option>
+            <option value="Impact">Impact</option>
+            <option value="Courier New">Courier</option>
+          </select>
+        </div>
+        <div class="row"><label>Posición</label>
+          <select id="textPos" class="select">
+            <option value="top">Arriba</option>
+            <option value="middle">Centro</option>
+            <option value="bottom">Abajo</option>
+          </select>
+        </div>
+        <div class="row"><label>Tamaño</label><span class="rng"><input type="range" id="textSize" min="0.5" max="2" step="0.05" value="1" /><span class="val" data-for="textSize"></span></span></div>
         <div class="row"><label>Color texto</label><input type="color" id="textColor" value="#ffffff" /></div>
       </section>
     </aside>
   </main>
+
+  <!-- MODAL EXPORTAR -->
+  <dialog id="exportDlg" class="modal">
+    <form method="dialog" id="exportForm" onsubmit="return false">
+      <header class="modal-head">
+        <h3>Exportar vídeo</h3>
+        <button type="button" class="x" id="dlgClose" aria-label="Cerrar">×</button>
+      </header>
+
+      <div class="modal-body" id="exportBody">
+        <div class="grid2">
+          <div class="field">
+            <label for="xRes">Resolución</label>
+            <select id="xRes" class="select w100">
+              <option value="480">480p (SD)</option>
+              <option value="720">720p (HD)</option>
+              <option value="1080" selected>1080p (Full HD)</option>
+              <option value="1440">1440p (2K)</option>
+              <option value="2160">2160p (4K)</option>
+              <option value="4320">4320p (8K)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="xFps">Fotogramas por segundo</label>
+            <select id="xFps" class="select w100">
+              <option value="24">24 fps</option>
+              <option value="30">30 fps</option>
+              <option value="48">48 fps</option>
+              <option value="60" selected>60 fps</option>
+              <option value="90">90 fps</option>
+              <option value="120">120 fps</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="xQuality">Calidad</label>
+            <select id="xQuality" class="select w100">
+              <option value="0.05">Baja (archivo pequeño)</option>
+              <option value="0.1">Media</option>
+              <option value="0.18" selected>Alta</option>
+              <option value="0.3">Máxima</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="xCodec">Formato / códec</label>
+            <select id="xCodec" class="select w100"></select>
+          </div>
+          <div class="field">
+            <label for="xBitrate">Bitrate manual (Mbps)</label>
+            <input type="number" id="xBitrate" class="input w100" min="1" max="400" step="1" placeholder="Auto" />
+          </div>
+          <div class="field">
+            <label for="xRange">Rango</label>
+            <select id="xRange" class="select w100">
+              <option value="full">Canción completa</option>
+              <option value="30">Primeros 30 s (prueba)</option>
+              <option value="10">Primeros 10 s (prueba)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="summary" id="xSummary"></div>
+        <div class="warn" id="xWarn" hidden></div>
+        <p class="note">La grabación se hace en tiempo real: tarda lo mismo que dura la canción (o el rango elegido). Mantén esta pestaña visible mientras graba.</p>
+      </div>
+
+      <div class="progress-wrap" id="xProgressWrap" hidden>
+        <div class="progress"><div id="xBar"></div></div>
+        <div class="progress-txt mono" id="xProgTxt">Preparando…</div>
+      </div>
+
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="xCancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="xStart">Empezar exportación</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <script src="app.js"></script>
 </body>
