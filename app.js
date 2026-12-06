@@ -929,7 +929,7 @@
           m.canEncodeVideo(c.key, { width: p.w, height: p.h, bitrate: p.bps, frameRate: p.fps }).catch(() => false)));
         enc = CODECS.filter((_, i) => checks[i] && (!hwForced() || state.autoHw.has(_.id)));
       } catch (err) {
-        warns.push("No se pudo cargar el codificador. Abre la app desde Netlify o un servidor local (no con doble clic en el archivo).");
+        warns.push("No se pudo cargar el codificador (" + ((err && err.message) || err) + "). Si abres el archivo con doble clic no funciona: usa Netlify, un servidor local o la app.");
       }
       if (token !== sumToken) return;
       const sel = $("xCodec");
