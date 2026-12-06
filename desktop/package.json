@@ -2,7 +2,7 @@
   "name": "music-visualizer-lab",
   "productName": "Music Visualizer Lab",
   "version": "1.0.0",
-  "description": "Editor de visualizadores de música con Audio Studio y exportación hasta 4K/120 fps (FFmpeg nativo).",
+  "description": "Editor de visualizadores de música con Audio Studio y exportación hasta 8K/120 fps con codificación por GPU.",
   "main": "main.js",
   "author": "Iker's Studio",
   "private": true,
@@ -12,11 +12,10 @@
     "predist": "node scripts/copy-web.js",
     "dist": "electron-builder --publish never",
     "prepack": "node scripts/copy-web.js",
-    "pack": "electron-builder --dir --publish never",
-    "test": "node test/ffmpeg-test.js"
+    "pack": "electron-builder --dir --publish never"
   },
   "dependencies": {
-    "ffmpeg-static": "^5.3.0"
+    "electron-updater": "^6.6.2"
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -25,24 +24,61 @@
   "build": {
     "appId": "com.ikersstudio.musicvisualizer",
     "productName": "Music Visualizer Lab",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "ffmpeg-export.js", "app/**/*", "package.json"],
-    "asarUnpack": ["node_modules/ffmpeg-static/**"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "updater.js",
+      "app/**/*",
+      "package.json"
+    ],
     "icon": "build/icon.png",
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "artifactName": "MusicVisualizer-Setup.${ext}"
     },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "perMachine": false },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
     "mac": {
-      "target": [{ "target": "dmg" }],
+      "target": [
+        {
+          "target": "dmg"
+        }
+      ],
       "category": "public.app-category.music",
       "artifactName": "MusicVisualizer-mac-${arch}.${ext}"
     },
     "linux": {
-      "target": [{ "target": "AppImage", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "category": "AudioVideo",
       "artifactName": "MusicVisualizer-linux-x64.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "IkerPlays",
+        "repo": "MusicVisualizer"
+      }
+    ]
   }
 }

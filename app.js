@@ -125,7 +125,7 @@
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
     "bgFx", "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
-    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "xGpu", "vol"];
+    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xGpu", "vol"];
   const LS_KEY = "mvl-settings-v6";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
@@ -1259,7 +1259,7 @@
   }
 
   // Tiempo estimado a partir de la velocidad medida en tus exportaciones anteriores (píxeles·fotograma/s)
-  const speedKey = (p) => `mvl-speed-${useFfmpeg() ? "ff" : "wc"}-${p.half ? "h" : "f"}`;
+  const speedKey = (p) => `mvl-speed-wc-${p.half ? "h" : "f"}`;
   function estimateHtml(p) {
     try {
       const sp = parseFloat(localStorage.getItem(speedKey(p)));
@@ -1283,36 +1283,11 @@
       `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>` + estimateHtml(p);
 
     const warns = [];
-    if (desktop && engineMode() === "auto") {
+    if (desktop) {
       state.autoHw = await hwCodecs(p);
       if (token !== sumToken) return;
     }
-    if (useFfmpeg()) {
-      let probe = null;
-      try { probe = await getFfmpegEncoders(); } catch (_) {}
-      if (token !== sumToken) return;
-      const sel = $("xCodec");
-      const prev = sel.value || state.prefCodec;
-      sel.innerHTML = "";
-      const ids = probe ? Object.keys(probe.encoders).filter((k) => probe.encoders[k].length) : [];
-      CODECS.filter((c) => ids.includes(c.id)).forEach((c) => {
-        const best = probe.encoders[c.id][0];
-        const o = document.createElement("option");
-        o.value = c.id;
-        o.textContent = `${c.label.replace(/ \(.*\)/, "")} · ${best.hw ? "GPU" : "CPU"} (${best.name})`;
-        sel.appendChild(o);
-      });
-      if (prev && ids.includes(prev)) sel.value = prev;
-      $("xStart").disabled = !sel.options.length;
-      if (!probe) warns.push("No se pudo iniciar FFmpeg en esta instalación. Cambia el motor a WebCodecs.");
-      else if (!sel.options.length) warns.push("FFmpeg no tiene encoders de vídeo disponibles.");
-      else {
-        const gpu = ids.some((k) => probe.encoders[k][0].hw);
-        warns.push(`FFmpeg ${probe.version}: ${p.w}×${p.h} a ${p.fps} fps. ` + (gpu
-          ? "FFmpeg tiene que leer cada fotograma de la GPU a la CPU: 4K a 120 fps irá lento en portátiles. Prueba 4K a 60 fps o 1440p."
-          : "Sin GPU, 4K a 120 fps con CPU tardará mucho."));
-      }
-    } else if (!hasWebCodecs()) {
+    if (!hasWebCodecs()) {
       warns.push("Tu navegador no soporta WebCodecs. Usa Chrome, Edge o Safari actualizados.");
       $("xCodec").innerHTML = "";
       $("xStart").disabled = true;
@@ -1335,6 +1310,11 @@
       $("xStart").disabled = !enc.length;
       if (!enc.length && !warns.length) warns.push(`Tu equipo no puede codificar ${p.w}×${p.h} a ${p.fps} fps con ningún códec. Baja la resolución o los fps.`);
     }
+    if (desktop) {
+      const names = { h264: "H.264", hevc: "HEVC", av1: "AV1", vp9: "VP9", vp8: "VP8" };
+      const g = [...(state.autoHw || [])].map((k) => names[k]).join(", ");
+      warns.push(g ? `Codificación por GPU disponible para: ${g}.` : "No se detectó codificación por GPU para estos ajustes: se usará la CPU y será más lento.");
+    }
     if (!desktop) {
       const m = /Chrome\/([\d.]+)/.exec(navigator.userAgent);
       warns.push(`Diagnóstico: ${isNative ? "app Android" : "navegador"} · Chrome/WebView ${m ? m[1] : "?"} · VideoEncoder ${typeof VideoEncoder !== "undefined" ? "sí" : "NO"} · AudioEncoder ${typeof AudioEncoder !== "undefined" ? "sí" : "NO"} · códecs de vídeo disponibles: ${$("xCodec").options.length}${isNative ? " · guardado nativo " + (cap.Plugins && cap.Plugins.Filesystem ? "sí" : "NO") : ""}`);
@@ -1345,7 +1325,7 @@
     $("xWarn").hidden = warns.length === 0;
     $("xWarn").innerHTML = warns.join("<br>");
   }
-  ["xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine"].forEach((id) => $(id).addEventListener("input", updateSummary));
+  ["xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xGpu"].forEach((id) => $(id).addEventListener("input", updateSummary));
 
   // Presets rápidos de exportación
   const XP = {
@@ -1366,8 +1346,8 @@
     updateSummary();
   });
 
-  /* ---------- Motor FFmpeg nativo (solo app de escritorio) ---------- */
-  // Motor "auto": si la GPU codifica por WebCodecs (sin leer píxeles a la CPU) se usa eso; si no, FFmpeg nativo.
+  /* ---------- Codificación por GPU en la app de escritorio ---------- */
+  // Se comprueba qué códecs codifica la GPU de verdad (sin leer píxeles a la CPU) y se usan esos.
   const WC_STR = { h264: "avc1.640034", hevc: "hvc1.1.6.L153.B0", av1: "av01.0.12M.08", vp9: "vp09.00.51.08", vp8: "vp8" };
   async function hwCodecs(p) {
     const ok = new Set();
@@ -1380,41 +1360,7 @@
     }));
     return ok;
   }
-  const engineMode = () => (desktop ? val("xEngine") : "webcodecs");
-  const useFfmpeg = () => !!desktop && (engineMode() === "ffmpeg" || (engineMode() === "auto" && !(state.autoHw && state.autoHw.size)));
-  const hwForced = () => !!desktop && engineMode() === "auto" && !useFfmpeg();
-  async function getFfmpegEncoders() {
-    if (!state.ffProbe) state.ffProbe = await desktop.probeEncoders();
-    state.ffEnc = state.ffProbe.encoders;
-    return state.ffProbe;
-  }
-
-  const bufPool = [];
-  async function grabFrame(w, h) {
-    // Lee los píxeles del canvas en RGBA. VideoFrame evita el viaje lento de getImageData.
-    if (typeof VideoFrame !== "undefined") {
-      const vf = new VideoFrame(canvas, { timestamp: 0 });
-      try {
-        const buf = bufPool.pop() || new Uint8Array(w * h * 4);
-        if (buf.length !== w * h * 4) return new Uint8Array(w * h * 4);
-        await vf.copyTo(buf, { format: "RGBA" });
-        return buf;
-      } catch (_) { /* navegador sin conversión: caemos a getImageData */ }
-      finally { vf.close(); }
-    }
-    return new Uint8Array(mctx.getImageData(0, 0, w, h).data.buffer);
-  }
-
-  // Igual que grabFrame, pero el VideoFrame captura el canvas al instante y la lectura sigue en segundo plano:
-  // así la GPU ya puede dibujar el siguiente fotograma mientras éste se copia a memoria.
-  function grabStart(w, h) {
-    if (typeof VideoFrame === "undefined") return grabFrame(w, h);
-    let vf;
-    try { vf = new VideoFrame(canvas, { timestamp: 0 }); } catch (_) { return grabFrame(w, h); }
-    const buf = bufPool.pop();
-    const out = buf && buf.length === w * h * 4 ? buf : new Uint8Array(w * h * 4);
-    return vf.copyTo(out, { format: "RGBA" }).then(() => out, () => grabFrame(w, h)).finally(() => vf.close());
-  }
+  const hwForced = () => !!desktop && !!(state.autoHw && state.autoHw.size) && val("xHw") !== "prefer-software";
 
   // Regulador de uso: tras cada fotograma espera work*(1/u-1) ms, así la GPU trabaja ~u % del tiempo.
   function makeThrottle() {
@@ -1430,118 +1376,10 @@
     };
   }
 
-  async function exportWithFfmpeg(p, codec) {
-    const list = (state.ffEnc && state.ffEnc[codec.id]) || [];
-    const pref = val("xHw");
-    const enc = list.find((e) => (pref === "prefer-software" ? !e.hw : pref === "prefer-hardware" ? e.hw : true)) || list[0];
-    if (!enc) { toast("No hay encoder FFmpeg para ese códec.", "error"); return; }
-    const ext = codec.container;
-    const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
-    let outPath;
-    if (state.batchRun && state.batchDir) outPath = state.batchDir + (state.batchDir.includes("\\") ? "\\" : "/") + fileName;
-    else outPath = await desktop.pickSavePath({ defaultName: fileName, ext });
-    if (!outPath) return;
-    if (state.batchRun && !state.batchDir) state.batchDir = outPath.replace(/[\\/][^\\/]*$/, "");
-
-    state.exporting = true; state.cancelled = false;
-    if (!isNative) document.body.classList.add("exporting"); keepAwake(true);
-    $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
-    $("xStart").disabled = true; $("xCancel").textContent = "Cancelar exportación";
-    $("btnExport").disabled = true;
-    audio.pause();
-    const bar = $("xBar"), txt = $("xProgTxt");
-    bar.style.width = "0%";
-    txt.textContent = `Iniciando FFmpeg (${enc.name})…`;
-
-    let failed = null;
-    try {
-      const song = await decodeSong();
-      const sr = song.sampleRate;
-      const totalSamples = Math.min(song.length, Math.ceil(p.dur * sr));
-      const mono = new Float32Array(totalSamples);
-      for (let c = 0; c < song.numberOfChannels; c++) {
-        const d = song.getChannelData(c);
-        for (let i = 0; i < totalSamples; i++) mono[i] += d[i] / song.numberOfChannels;
-      }
-      setRatio(state.ratio, p.short);
-      state.smoothed = null; state.offline = true; state.dt = (p.half ? 2 : 1) * 60 / p.fps;
-      smoothMag.fill(0); state.bassFlash = 0;
-
-      const r = await desktop.exportStart({
-        path: outPath, w: p.w, h: p.h, fps: p.fps, dur: p.dur,
-        codec: codec.id, encoder: enc.name, bitrate: p.bps, audio: state.fileBuf,
-      });
-      if (!r.ok) throw new Error(r.error || "FFmpeg no arrancó");
-
-      const total = Math.ceil(p.dur * p.fps);
-      const t0 = performance.now();
-      let lastUI = 0, inflight = Promise.resolve({ ok: true });
-      let rollT = t0, rollI = 0, rollFps = 0;
-      const throttle = makeThrottle();
-      const DEPTH = 3; // fotogramas en vuelo: dibujo + lectura + envío a FFmpeg a la vez
-      const queue = [];
-      let lastP = null;
-      const send = async (bp) => {
-        const buf = await bp;
-        const prev = await inflight;
-        if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
-        const keep = p.half;
-        inflight = desktop.exportFrame(buf).then((r) => { if (!keep && bufPool.length < DEPTH + 2) bufPool.push(buf); return r; });
-      };
-      for (let i = 0; i < total; i++) {
-        if (state.cancelled) break;
-        await throttle();
-        const t = i / p.fps;
-        if (p.half && (i & 1) && lastP) { /* repite el anterior sin dibujar */ }
-        else {
-          offlineFrame(mono, sr, t, state.dt);
-          state.curTime = t; state.curDur = p.dur;
-          render();
-          lastP = grabStart(p.w, p.h);
-        }
-        queue.push(lastP);
-        if (queue.length >= DEPTH) await send(queue.shift());
-        const now = performance.now();
-        if (now - lastUI > 150) {
-          lastUI = now;
-          const el = (now - t0) / 1000, done = (i + 1) / total;
-          const dtR = (now - rollT) / 1000;
-          if (dtR >= 1) { rollFps = (i + 1 - rollI) / dtR; rollT = now; rollI = i + 1; }
-          const cur = rollFps || (i + 1) / Math.max(el, 0.001);
-          const eta = (total - i - 1) / Math.max(cur, 0.01);
-          bar.style.width = (done * 100).toFixed(1) + "%";
-          txt.textContent = `FFmpeg ${enc.name} · ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${total} · ${cur.toFixed(1)} fps · ×${(cur / p.fps).toFixed(2)} tiempo real · quedan ~${fmt(eta)}`;
-          await yieldUI();
-        }
-      }
-      if (!state.cancelled) while (queue.length) await send(queue.shift());
-      const last = await inflight;
-      if (!last.ok && !state.cancelled) throw new Error(last.error || "Error escribiendo en FFmpeg");
-      if (state.cancelled) { await desktop.exportCancel(); }
-      else {
-        txt.textContent = "Finalizando archivo…";
-        const fin = await desktop.exportFinish();
-        if (!fin.ok) throw new Error(fin.error || "FFmpeg terminó con error");
-        rememberSpeed(p, (performance.now() - t0) / 1000);
-        toast(`Vídeo guardado en ${outPath}`, "ok");
-        desktop.showItem(outPath);
-      }
-    } catch (err) {
-      failed = err;
-      try { await desktop.exportCancel(); } catch (_) {}
-    }
-    state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting"); keepAwake(false);
-    setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
-    $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
-    state.exportResult = failed ? "fail" : state.cancelled ? "cancel" : "ok";
-    if (failed) showExportError(failed);
-    else if (!state.batchRun || state.cancelled) { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
-  }
   $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); updateSummary(); });
 
   function openExport() {
     if (!state.hasAudio || state.exporting) return;
-    $("fEngine").hidden = !desktop;
     $("xProgressWrap").hidden = true;
     $("exportBody").hidden = false;
     $("xStart").textContent = "Empezar exportación";
@@ -1564,6 +1402,29 @@
     return await state.audioCtx.decodeAudioData(state.fileBuf.slice(0));
   }
 
+  // "Manejador de archivo" para la app de escritorio: createWritable() devuelve un WritableStream que escribe en disco.
+  function desktopFileHandle(outPath) {
+    let id = null;
+    return {
+      name: outPath.replace(/^.*[\\/]/, ""),
+      path: outPath,
+      async createWritable() {
+        const r = await desktop.fileOpen(outPath);
+        if (!r.ok) throw new Error(r.error || "No se pudo crear el archivo");
+        id = r.id;
+        return new WritableStream({
+          async write(chunk) {
+            const w = await desktop.fileWrite(id, chunk.position, chunk.data);
+            if (!w.ok) throw new Error(w.error || "Error escribiendo en disco");
+          },
+          async close() { const c = await desktop.fileClose(id, false); id = null; if (!c.ok) throw new Error(c.error || "Error cerrando el archivo"); },
+          async abort() { if (id != null) { const k = id; id = null; await desktop.fileClose(k, true); } },
+        });
+      },
+      async discard() { if (id != null) { const k = id; id = null; try { await desktop.fileClose(k, true); } catch (_) {} } },
+    };
+  }
+
   async function runExport() {
     state.exportResult = "cancel";
     if (state.exporting) return;
@@ -1571,13 +1432,19 @@
     const codec = CODECS.find((c) => c.id === val("xCodec"));
     if (!codec) { toast("Elige un códec disponible.", "error"); return; }
     if (!p.dur) { toast("No se pudo leer la duración del audio.", "error"); return; }
-    if (useFfmpeg()) return exportWithFfmpeg(p, codec);
-
     // 1) Destino del archivo (hay que pedirlo en el gesto del usuario)
     const ext = codec.container;
     const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
     let fileHandle = null;
-    if (window.showSaveFilePicker && !isNative && !state.batchRun) {
+    if (desktop) {
+      // Escritorio: se escribe directo a disco por IPC (sin cargar el vídeo entero en memoria)
+      let outPath;
+      if (state.batchRun && state.batchDir) outPath = state.batchDir + (state.batchDir.includes("\\") ? "\\" : "/") + fileName;
+      else outPath = await desktop.pickSavePath({ defaultName: fileName, ext });
+      if (!outPath) return;
+      if (state.batchRun && !state.batchDir) state.batchDir = outPath.replace(/[\\/][^\\/]*$/, "");
+      fileHandle = desktopFileHandle(outPath);
+    } else if (window.showSaveFilePicker && !isNative && !state.batchRun) {
       try {
         fileHandle = await window.showSaveFilePicker({
           suggestedName: fileName,
@@ -1708,6 +1575,7 @@
       if (state.cancelled) {
         await output.cancel();
         if (writable) { try { await writable.abort(); } catch (_) {} }
+        if (fileHandle && fileHandle.discard) await fileHandle.discard();
       } else {
         txt.textContent = "Finalizando archivo…";
         stage = "finalizar el archivo";
@@ -1724,12 +1592,14 @@
         } else {
           rememberSpeed(p, (performance.now() - t0) / 1000);
           toast(`Vídeo guardado: ${fileHandle.name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`, "ok");
+          if (desktop && fileHandle.path) desktop.showItem(fileHandle.path);
         }
       }
     } catch (err) {
       failed = new Error(`falló al ${stage}: ${(err && err.message) || err}`);
       try { if (output) await output.cancel(); } catch (_) {}
       if (writable) { try { await writable.abort(); } catch (_) {} }
+      if (fileHandle && fileHandle.discard) await fileHandle.discard();
     }
 
     // Restaurar vista previa
@@ -1829,7 +1699,7 @@
   const APP_VER = window.MVL_VERSION || "dev";
   if (APP_VER !== "dev") { $("appVer").hidden = false; $("appVer").textContent = "v" + APP_VER; }
   async function checkUpdate() {
-    if (APP_VER === "dev" || !(desktop || isNative)) return;
+    if (APP_VER === "dev" || !isNative) return; // en escritorio actualiza el propio proceso principal (electron-updater)
     try {
       const r = await fetch("https://api.github.com/repos/IkerPlays/MusicVisualizer/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
       if (!r.ok) return;
@@ -1846,6 +1716,30 @@
     if (isNative && cap.Plugins && cap.Plugins.Browser) { e.preventDefault(); cap.Plugins.Browser.open({ url: $("updateLink").href }); }
   });
   $("updateClose").addEventListener("click", () => { $("updateBar").hidden = true; });
+  if (desktop && desktop.onUpdate) {
+    let updReady = false;
+    $("updateLink").addEventListener("click", (e) => {
+      if (!updReady) return;
+      e.preventDefault();
+      if (state.exporting) { toast("Espera a que termine la exportación para reiniciar.", "error"); return; }
+      desktop.updateInstall();
+    });
+    desktop.onUpdate((m) => {
+      const bar = $("updateBar"), link = $("updateLink");
+      if (m.state === "downloading") {
+        bar.hidden = false; link.hidden = true; updReady = false;
+        $("updateTxt").textContent = `Descargando la versión nueva${m.version ? " " + m.version : ""}… ${m.percent || 0}%`;
+      } else if (m.state === "ready") {
+        bar.hidden = false; link.hidden = false; updReady = true;
+        link.removeAttribute("target"); link.href = "#"; link.textContent = "Reiniciar y actualizar";
+        $("updateTxt").textContent = `Versión ${m.version} lista. Se instalará sola al cerrar la app.`;
+      } else if (m.state === "manual") {
+        bar.hidden = false; link.hidden = false; updReady = false;
+        link.href = m.url; link.textContent = "Descargar";
+        $("updateTxt").textContent = `Hay una versión nueva: ${m.version} (tienes v${APP_VER})`;
+      }
+    });
+  }
   setTimeout(checkUpdate, 2500);
 
 
@@ -1875,7 +1769,7 @@
   if (desktop) {
     document.body.classList.add("is-desktop");
     $("tabDownload").hidden = true;
-    $("xNote").textContent = "Con FFmpeg nativo se aprovecha la GPU (NVENC, Quick Sync, AMF, VideoToolbox) o la CPU (x264/x265). Se guarda directo en la ruta que elijas.";
+    $("xNote").textContent = "Se codifica con el hardware de tu GPU (NVENC, Quick Sync, AMF, VideoToolbox) y se guarda directo en la ruta que elijas.";
   }
   if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && !isNative) {
     navigator.serviceWorker.register("sw.js").catch(() => {});

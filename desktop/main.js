@@ -2,7 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, protocol, Menu } = require("electron");
 const fs = require("fs");
 const path = require("path");
-const { probeEncoders, Exporter } = require("./ffmpeg-export");
+const { setupUpdater } = require("./updater");
 
 // La web se sirve por un protocolo propio (mvl://) para que funcionen los módulos ES y el import map.
 protocol.registerSchemesAsPrivileged([
@@ -23,7 +23,9 @@ app.commandLine.appendSwitch("enable-gpu-rasterization");
 app.commandLine.appendSwitch("enable-features", "VaapiVideoEncoder,PlatformHEVCEncoderSupport");
 
 let win = null;
-let exporter = null;
+let updater = null;
+const files = new Map(); // archivos de salida abiertos: id -> { fh, path }
+let fileSeq = 0;
 
 // Recuerda tamaño y posición de la ventana, y evita abrir dos instancias
 const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
@@ -77,16 +79,17 @@ app.whenReady().then(() => {
   });
   Menu.setApplicationMenu(null);
   createWindow();
+  updater = setupUpdater((msg) => { if (win && !win.isDestroyed()) win.webContents.send("mvl:update", msg); });
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
 app.on("window-all-closed", async () => {
-  if (exporter) { try { await exporter.cancel(); } catch (_) {} exporter = null; }
+  for (const f of files.values()) { try { await f.fh.close(); } catch (_) {} }
+  files.clear();
   if (process.platform !== "darwin") app.quit();
 });
 
-/* ---------- IPC: exportación con FFmpeg ---------- */
-ipcMain.handle("mvl:probe", async () => probeEncoders());
+/* ---------- IPC: exportación (el codificador es el de Chromium/WebCodecs; aquí solo se escribe a disco) ---------- */
 
 // Recuerda la última carpeta donde guardaste un vídeo
 const lastDirFile = () => path.join(app.getPath("userData"), "last-dir.json");
@@ -107,38 +110,36 @@ ipcMain.handle("mvl:pickSave", async (_e, o) => {
   return r.canceled ? null : r.filePath;
 });
 
-ipcMain.handle("mvl:exportStart", async (_e, o) => {
+ipcMain.handle("mvl:fileOpen", async (_e, p) => {
   try {
-    if (exporter) { try { await exporter.cancel(); } catch (_) {} }
-    exporter = new Exporter(o);
-    await exporter.start();
-    return { ok: true };
-  } catch (err) {
-    exporter = null;
-    return { ok: false, error: String(err.message || err) };
-  }
+    const fh = await fs.promises.open(p, "w");
+    const id = ++fileSeq;
+    files.set(id, { fh, path: p });
+    return { ok: true, id };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
 
-ipcMain.handle("mvl:exportFrame", async (_e, buf) => {
-  if (!exporter) return { ok: false, error: "No hay exportación activa" };
+ipcMain.handle("mvl:fileWrite", async (_e, id, pos, buf) => {
+  const f = files.get(id);
+  if (!f) return { ok: false, error: "Archivo no abierto" };
   try {
     const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength);
-    await exporter.write(b);
+    let off = 0;
+    while (off < b.length) { const { bytesWritten } = await f.fh.write(b, off, b.length - off, pos + off); off += bytesWritten; }
     return { ok: true };
-  } catch (err) {
-    return { ok: false, error: String(err.message || err) };
-  }
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
 
-ipcMain.handle("mvl:exportFinish", async () => {
-  if (!exporter) return { ok: false, error: "No hay exportación activa" };
-  try { await exporter.finish(); exporter = null; return { ok: true }; }
-  catch (err) { exporter = null; return { ok: false, error: String(err.message || err) }; }
-});
-
-ipcMain.handle("mvl:exportCancel", async () => {
-  if (exporter) { try { await exporter.cancel(); } catch (_) {} exporter = null; }
+ipcMain.handle("mvl:fileClose", async (_e, id, discard) => {
+  const f = files.get(id);
+  if (!f) return { ok: true };
+  files.delete(id);
+  try { await f.fh.close(); } catch (err) { return { ok: false, error: String(err.message || err) }; }
+  if (discard) { try { await fs.promises.unlink(f.path); } catch (_) {} }
   return { ok: true };
 });
+
+ipcMain.handle("mvl:updateInstall", () => { if (updater) updater.install(); return true; });
+ipcMain.handle("mvl:updateCheck", () => { if (updater) updater.check(); return true; });
 
 ipcMain.handle("mvl:showItem", (_e, p) => { if (p) shell.showItemInFolder(p); return true; });

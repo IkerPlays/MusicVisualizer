@@ -36,6 +36,9 @@ jobs:
       - name: Version
         shell: bash
         run: echo 'window.MVL_VERSION = "1.0.${{ github.run_number }}";' > version.js
+      - name: Version del paquete (el autoupdater compara con esto)
+        working-directory: desktop
+        run: npm version 1.0.${{ github.run_number }} --no-git-tag-version --allow-same-version
       - name: Copy web files
         working-directory: desktop
         run: node scripts/copy-web.js
@@ -51,6 +54,9 @@ jobs:
             desktop/dist/*.exe
             desktop/dist/*.dmg
             desktop/dist/*.AppImage
+            desktop/dist/latest.yml
+            desktop/dist/latest-linux.yml
+            desktop/dist/*.blockmap
           if-no-files-found: error
 
   android:

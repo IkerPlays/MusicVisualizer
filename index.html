@@ -404,7 +404,7 @@
     <div class="dl-inner">
       <header class="dl-hero">
         <h1>Music Visualizer <b>para escritorio y Android</b></h1>
-        <p>La misma app, instalada en tu PC o en tu móvil: funciona sin conexión, guarda directo a disco y exporta con <b>FFmpeg nativo</b> y aceleración por GPU (NVENC, Quick Sync, AMF, VideoToolbox) para 4K y 120 fps.</p>
+        <p>La misma app, instalada en tu PC o en tu móvil: funciona sin conexión, guarda directo a disco y exporta con la <b>GPU</b> (NVENC, Quick Sync, AMF, VideoToolbox) para 4K y 120 fps, y se actualiza sola.</p>
         <div class="dl-status mono" id="dlStatus">Buscando la última versión…</div>
       </header>
 
@@ -448,7 +448,7 @@
           <h2>Web vs. escritorio</h2>
           <table class="cmp">
             <tr><th></th><th>Web</th><th>Escritorio</th></tr>
-            <tr><td>Exportar hasta 4K / 120 fps</td><td>Si tu GPU lo soporta</td><td>Siempre (FFmpeg)</td></tr>
+            <tr><td>Exportar hasta 4K / 120 fps</td><td>Si tu GPU lo soporta</td><td>Siempre (codificador de la GPU)</td></tr>
             <tr><td>Aceleración GPU</td><td>WebCodecs</td><td>NVENC / QSV / AMF / VideoToolbox</td></tr>
             <tr><td>Códecs</td><td>Los del navegador</td><td>H.264, HEVC, AV1, VP9</td></tr>
             <tr><td>Guardado a disco</td><td>Chrome / Edge</td><td>Siempre</td></tr>
@@ -559,14 +559,6 @@ npm run dist       # generar instalador para tu sistema</pre>
               <option value="90">Máx. 90 % (frena un poco)</option>
               <option value="75">75 % (equipo más fresco)</option>
               <option value="50">50 % (en segundo plano)</option>
-            </select>
-          </div>
-          <div class="field" id="fEngine" hidden>
-            <label for="xEngine">Motor (escritorio)</label>
-            <select id="xEngine" class="select w100">
-              <option value="auto">Automático (GPU si puede)</option>
-              <option value="ffmpeg">FFmpeg nativo</option>
-              <option value="webcodecs">WebCodecs (Chromium)</option>
             </select>
           </div>
         </div>

@@ -3,11 +3,12 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("mvlDesktop", {
   platform: process.platform,
-  probeEncoders: () => ipcRenderer.invoke("mvl:probe"),
   pickSavePath: (o) => ipcRenderer.invoke("mvl:pickSave", o),
-  exportStart: (o) => ipcRenderer.invoke("mvl:exportStart", o),
-  exportFrame: (buf) => ipcRenderer.invoke("mvl:exportFrame", buf),
-  exportFinish: () => ipcRenderer.invoke("mvl:exportFinish"),
-  exportCancel: () => ipcRenderer.invoke("mvl:exportCancel"),
+  fileOpen: (p) => ipcRenderer.invoke("mvl:fileOpen", p),
+  fileWrite: (id, pos, buf) => ipcRenderer.invoke("mvl:fileWrite", id, pos, buf),
+  fileClose: (id, discard) => ipcRenderer.invoke("mvl:fileClose", id, !!discard),
   showItem: (p) => ipcRenderer.invoke("mvl:showItem", p),
+  updateInstall: () => ipcRenderer.invoke("mvl:updateInstall"),
+  updateCheck: () => ipcRenderer.invoke("mvl:updateCheck"),
+  onUpdate: (cb) => ipcRenderer.on("mvl:update", (_e, msg) => cb(msg)),
 });
