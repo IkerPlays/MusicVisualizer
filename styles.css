@@ -501,3 +501,5 @@ input[type="range"]::-moz-range-thumb {
   .tabs .tab { padding: 6px 10px; font-size: 12px; }
   .brand-name { display: none; }
 }
+
+body.exporting #canvas { visibility: hidden; }

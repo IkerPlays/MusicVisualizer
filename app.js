@@ -3,7 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $("canvas");
-  const mctx = canvas.getContext("2d");
+  const mctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
   let ctx = mctx; // contexto activo (principal o capa del visualizador)
   const audio = $("audio");
 
@@ -14,6 +14,8 @@
   const glowAc = glowA.getContext("2d");
   const glowB = document.createElement("canvas");
   const glowBc = glowB.getContext("2d");
+  const glowC = document.createElement("canvas");
+  const glowCc = glowC.getContext("2d");
 
   const state = {
     style: "bars",
@@ -95,6 +97,7 @@
     const b = [Math.max(2, W >> 4), Math.max(2, H >> 4)];
     if (glowA.width !== a[0] || glowA.height !== a[1]) { glowA.width = a[0]; glowA.height = a[1]; }
     if (glowB.width !== b[0] || glowB.height !== b[1]) { glowB.width = b[0]; glowB.height = b[1]; }
+    if (glowC.width !== a[0] || glowC.height !== a[1]) { glowC.width = a[0]; glowC.height = a[1]; }
   }
 
   /* ---------- Ajustes persistentes ---------- */
@@ -102,7 +105,7 @@
     "vignette", "bgPulse", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
     "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine", "vol"];
-  const LS_KEY = "mvl-settings-v5";
+  const LS_KEY = "mvl-settings-v6";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
     const el = $(id);
@@ -448,26 +451,29 @@
     }
   }
 
-  // Glow rápido y escalable: copias reducidas (1/4 y 1/16) que se suman encima
+  // Glow rápido: se reduce la capa a 1/4 y 1/16 con filtro bilineal (barato), se mezclan en baja
+  // resolución y se suman a la imagen con UNA sola pasada a resolución completa.
   function compositeLayer() {
-    const W = canvas.width, H = canvas.height;
     const g = num("glow");
     if (g > 0) {
-      glowAc.imageSmoothingQuality = "high";
-      glowBc.imageSmoothingQuality = "high";
-      glowAc.clearRect(0, 0, glowA.width, glowA.height);
+      glowAc.imageSmoothingQuality = "low"; glowBc.imageSmoothingQuality = "low"; glowCc.imageSmoothingQuality = "low";
+      glowAc.globalCompositeOperation = "copy";
       glowAc.drawImage(layer, 0, 0, glowA.width, glowA.height);
-      glowBc.clearRect(0, 0, glowB.width, glowB.height);
+      glowBc.globalCompositeOperation = "copy";
       glowBc.drawImage(glowA, 0, 0, glowB.width, glowB.height);
+      // mezcla en la resolución de glowA
+      glowCc.globalCompositeOperation = "copy";
+      glowCc.globalAlpha = Math.min(1, (g / 40) * 0.9);
+      glowCc.drawImage(glowA, 0, 0);
+      glowCc.globalCompositeOperation = "lighter";
+      glowCc.globalAlpha = Math.min(1, (g / 40) * 1.3);
+      glowCc.drawImage(glowB, 0, 0, glowC.width, glowC.height);
+      glowCc.globalAlpha = 1;
       mctx.imageSmoothingEnabled = true;
-      mctx.imageSmoothingQuality = "high";
+      mctx.imageSmoothingQuality = "low";
       mctx.globalCompositeOperation = "lighter";
-      mctx.globalAlpha = Math.min(1, (g / 40) * 0.9);
-      mctx.drawImage(glowA, 0, 0, W, H);
-      mctx.globalAlpha = Math.min(1, (g / 40) * 1.3);
-      mctx.drawImage(glowB, 0, 0, W, H);
+      mctx.drawImage(glowC, 0, 0, canvas.width, canvas.height);
       mctx.globalCompositeOperation = "source-over";
-      mctx.globalAlpha = 1;
     }
     mctx.drawImage(layer, 0, 0);
   }
@@ -476,11 +482,11 @@
     const v = num("vignette");
     if (v <= 0) return;
     const W = canvas.width, H = canvas.height;
-    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+    const g = mctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
     g.addColorStop(0, "rgba(0,0,0,0)");
     g.addColorStop(1, `rgba(0,0,0,${v})`);
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    mctx.fillStyle = g;
+    mctx.fillRect(0, 0, W, H);
   }
 
   function roundRect(x, y, w, h, r) {
@@ -828,7 +834,11 @@
     const fps = parseInt(val("xFps"), 10);
     const [w, h] = dimsFor(state.ratio, short);
     const manual = parseFloat(val("xBitrate"));
-    let bps = manual > 0 ? manual * 1e6 : w * h * fps * parseFloat(val("xQuality"));
+    // bits por píxel a 60 fps de referencia; con más fps crece menos que lineal (fotogramas muy parecidos)
+    // y los códecs modernos necesitan menos para la misma calidad -> archivos más pequeños.
+    const EFF = { h264: 1, hevc: 0.7, av1: 0.6, vp9: 0.75, vp8: 1 };
+    const eff = EFF[val("xCodec")] || 1;
+    let bps = manual > 0 ? manual * 1e6 : w * h * 60 * Math.pow(fps / 60, 0.7) * parseFloat(val("xQuality")) * eff;
     bps = Math.round(Math.max(1e6, Math.min(MAX_BPS, bps)));
     const range = val("xRange");
     const full = audio.duration || 0;
@@ -975,6 +985,7 @@
     if (!outPath) return;
 
     state.exporting = true; state.cancelled = false;
+    document.body.classList.add("exporting");
     $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
     $("xStart").disabled = true; $("xCancel").textContent = "Cancelar exportación";
     $("btnExport").disabled = true;
@@ -1045,14 +1056,14 @@
       failed = err;
       try { await desktop.exportCancel(); } catch (_) {}
     }
-    state.offline = false; state.exporting = false; state.dt = 1;
+    state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting");
     setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
     $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
     $("exportDlg").close();
     if (failed) toast("La exportación falló: " + (failed.message || failed), "error");
     else if (state.cancelled) toast("Exportación cancelada.");
   }
-  $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); });
+  $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); updateSummary(); });
 
   function openExport() {
     if (!state.hasAudio || state.exporting) return;
@@ -1104,6 +1115,7 @@
     }
 
     state.exporting = true;
+    document.body.classList.add("exporting");
     state.cancelled = false;
     $("exportBody").hidden = true;
     $("xProgressWrap").hidden = false;
@@ -1164,7 +1176,7 @@
 
       const totalFrames = Math.ceil(p.dur * p.fps);
       const t0 = performance.now();
-      let audioFed = 0, lastUI = 0;
+      let audioFed = 0, lastUI = 0, rollT = t0, rollI = 0, rollFps = 0;
       const feedAudio = async (untilSec) => {
         while (asrc && audioFed < untilSec && audioFed * sr < totalSamples) {
           const s0 = Math.floor(audioFed * sr);
@@ -1176,27 +1188,37 @@
         }
       };
 
+      let pend = Promise.resolve(), tDraw = 0, tEnc = 0;
       for (let i = 0; i < totalFrames; i++) {
         if (state.cancelled) break;
         const t = i / p.fps;
+        const a0 = performance.now();
         await feedAudio(t + 1);
         offlineFrame(mono, sr, t, state.dt);
         state.curTime = t; state.curDur = p.dur;
         render();
-        await video.add(t, 1 / p.fps);
+        const a1 = performance.now();
+        // add() captura el canvas al instante; así el siguiente fotograma se dibuja mientras éste se codifica
+        const prevAdd = pend;
+        pend = video.add(t, 1 / p.fps);
+        await prevAdd;
+        tDraw += a1 - a0; tEnc += performance.now() - a1;
 
         const now = performance.now();
-        if (now - lastUI > 120) {
+        if (now - lastUI > 150) {
           lastUI = now;
           const el = (now - t0) / 1000;
           const done = (i + 1) / totalFrames;
-          const speed = t / Math.max(el, 0.001);
-          const eta = el / Math.max(done, 0.001) - el;
+          const dtR = (now - rollT) / 1000;
+          if (dtR >= 1) { rollFps = (i + 1 - rollI) / dtR; rollT = now; rollI = i + 1; }
+          const cur = rollFps || (i + 1) / Math.max(el, 0.001);
+          const eta = (totalFrames - i - 1) / Math.max(cur, 0.01);
           bar.style.width = (done * 100).toFixed(1) + "%";
-          txt.textContent = `Renderizando ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${totalFrames} · ${((i + 1) / Math.max(el, 0.001)).toFixed(0)} fps · ×${speed.toFixed(1)} tiempo real · quedan ~${fmt(eta)}`;
+          txt.textContent = `${hwForced() ? "GPU" : "Codificador"} ${codec.id.toUpperCase()} · ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${totalFrames} · ${cur.toFixed(1)} fps · ×${(cur / p.fps).toFixed(2)} tiempo real · quedan ~${fmt(eta)} · dibujo ${(tDraw / (i + 1)).toFixed(0)} ms, codificación ${(tEnc / (i + 1)).toFixed(0)} ms`;
           await yieldUI();
         }
       }
+      await pend;
 
       if (state.cancelled) {
         await output.cancel();
@@ -1230,6 +1252,7 @@
     // Restaurar vista previa
     state.offline = false;
     state.exporting = false;
+    document.body.classList.remove("exporting");
     state.dt = 1;
     setRatio(state.ratio);
     state.smoothed = null;
@@ -1278,6 +1301,7 @@
     state, toast, showView, desktop,
     loadAudio: (f) => { showView("visualizer"); return loadAudio(f); },
     getMB: () => loadMB(),
+    _prof: { render, setRatio, ensureLayers },
   };
 
   /* ---------- Init ---------- */
