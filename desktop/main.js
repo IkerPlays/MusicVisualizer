@@ -1,0 +1,115 @@
+"use strict";
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, Menu } = require("electron");
+const fs = require("fs");
+const path = require("path");
+const { probeEncoders, Exporter } = require("./ffmpeg-export");
+
+// La web se sirve por un protocolo propio (mvl://) para que funcionen los módulos ES y el import map.
+protocol.registerSchemesAsPrivileged([
+  { scheme: "mvl", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
+
+const WEB_ROOT = path.join(__dirname, "app");
+const MIME = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".json": "application/json", ".webmanifest": "application/manifest+json",
+  ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2",
+};
+
+let win = null;
+let exporter = null;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1480, height: 920, minWidth: 980, minHeight: 640,
+    backgroundColor: "#0a0a10",
+    title: "Music Visualizer Lab",
+    icon: path.join(__dirname, "build", "icon.png"),
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      autoplayPolicy: "no-user-gesture-required",
+      backgroundThrottling: false, // no frenar el render al minimizar durante una exportación
+    },
+  });
+  win.loadURL("mvl://app/index.html");
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith("mvl://")) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); } });
+  win.on("closed", () => { win = null; });
+}
+
+app.whenReady().then(() => {
+  protocol.handle("mvl", async (req) => {
+    const u = new URL(req.url);
+    let p = decodeURIComponent(u.pathname);
+    if (p === "/" || !p) p = "/index.html";
+    const file = path.normalize(path.join(WEB_ROOT, p));
+    if (!file.startsWith(WEB_ROOT)) return new Response("Forbidden", { status: 403 });
+    try {
+      const data = await fs.promises.readFile(file);
+      return new Response(data, { headers: { "content-type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream" } });
+    } catch (_) {
+      return new Response("Not found", { status: 404 });
+    }
+  });
+  Menu.setApplicationMenu(null);
+  createWindow();
+  app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on("window-all-closed", async () => {
+  if (exporter) { try { await exporter.cancel(); } catch (_) {} exporter = null; }
+  if (process.platform !== "darwin") app.quit();
+});
+
+/* ---------- IPC: exportación con FFmpeg ---------- */
+ipcMain.handle("mvl:probe", async () => probeEncoders());
+
+ipcMain.handle("mvl:pickSave", async (_e, o) => {
+  const ext = (o && o.ext) || "mp4";
+  const r = await dialog.showSaveDialog(win, {
+    title: "Guardar vídeo",
+    defaultPath: path.join(app.getPath("videos"), (o && o.defaultName) || `visualizer.${ext}`),
+    filters: [{ name: ext === "mp4" ? "Vídeo MP4" : "Vídeo WebM", extensions: [ext] }],
+  });
+  return r.canceled ? null : r.filePath;
+});
+
+ipcMain.handle("mvl:exportStart", async (_e, o) => {
+  try {
+    if (exporter) { try { await exporter.cancel(); } catch (_) {} }
+    exporter = new Exporter(o);
+    await exporter.start();
+    return { ok: true };
+  } catch (err) {
+    exporter = null;
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+
+ipcMain.handle("mvl:exportFrame", async (_e, buf) => {
+  if (!exporter) return { ok: false, error: "No hay exportación activa" };
+  try {
+    const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf.buffer || buf, buf.byteOffset || 0, buf.byteLength);
+    await exporter.write(b);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+});
+
+ipcMain.handle("mvl:exportFinish", async () => {
+  if (!exporter) return { ok: false, error: "No hay exportación activa" };
+  try { await exporter.finish(); exporter = null; return { ok: true }; }
+  catch (err) { exporter = null; return { ok: false, error: String(err.message || err) }; }
+});
+
+ipcMain.handle("mvl:exportCancel", async () => {
+  if (exporter) { try { await exporter.cancel(); } catch (_) {} exporter = null; }
+  return { ok: true };
+});
+
+ipcMain.handle("mvl:showItem", (_e, p) => { if (p) shell.showItemInFolder(p); return true; });

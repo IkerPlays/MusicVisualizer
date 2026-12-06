@@ -3,12 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Music Visualizer — Editor</title>
-  <meta name="description" content="Crea visualizadores de música reactivos al audio y expórtalos en vídeo hasta 8K y 120 fps, directamente en el navegador." />
+  <title>Music Visualizer Lab — Editor</title>
+  <meta name="description" content="Crea visualizadores de música reactivos al audio, edita tu audio y exporta vídeo hasta 4K y 120 fps. Web y app de escritorio." />
   <meta name="theme-color" content="#0a0a10" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icons/favicon.png" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -17,7 +21,14 @@
       <span class="brand-logo"><i></i><i></i><i></i><i></i></span>
       <span class="brand-name">Music Visualizer <b>Lab</b></span>
     </div>
-    <div class="topbar-actions">
+
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-view="visualizer">Visualizer</button>
+      <button class="tab" data-view="studio">Audio Studio</button>
+      <button class="tab" data-view="download" id="tabDownload">Descargar app</button>
+    </nav>
+
+    <div class="topbar-actions" id="vizActions">
       <button id="btnReset" class="btn btn-ghost btn-sm" title="Restablecer ajustes">Restablecer</button>
       <button id="btnSnap" class="btn btn-ghost btn-sm" title="Guardar captura PNG" disabled>Captura PNG</button>
       <button id="btnFull" class="btn btn-ghost btn-sm" title="Pantalla completa (F)">Pantalla completa</button>
@@ -25,8 +36,8 @@
     </div>
   </header>
 
-  <main class="editor">
-    <!-- PANEL IZQUIERDO -->
+  <!-- ============ VISUALIZER ============ -->
+  <main class="editor view" id="view-visualizer">
     <aside class="panel panel-left">
       <section class="card">
         <h2>Audio</h2>
@@ -36,6 +47,7 @@
           <span id="dzText">Arrastra tu canción o haz clic para subirla</span>
         </label>
         <audio id="audio" preload="auto"></audio>
+        <button class="btn btn-ghost btn-sm w100 mt8" id="btnToStudio">Editar en Audio Studio</button>
       </section>
 
       <section class="card">
@@ -79,7 +91,6 @@
       </section>
     </aside>
 
-    <!-- CENTRO -->
     <section class="stage">
       <div class="canvas-wrap" id="canvasWrap">
         <canvas id="canvas" width="1280" height="720"></canvas>
@@ -101,7 +112,6 @@
       </div>
     </section>
 
-    <!-- PANEL DERECHO -->
     <aside class="panel panel-right">
       <section class="card">
         <h2>Colores</h2>
@@ -139,6 +149,43 @@
       </section>
 
       <section class="card">
+        <h2>Imagen central / logo</h2>
+        <div class="row">
+          <label>Imagen</label>
+          <span class="inline">
+            <label class="btn btn-ghost btn-sm">Subir<input type="file" id="coverImage" accept="image/*" hidden /></label>
+            <button class="btn btn-ghost btn-sm" id="coverRemove" style="display:none">Quitar</button>
+          </span>
+        </div>
+        <div id="coverOpts" style="display:none">
+          <div class="row"><label>Forma</label>
+            <select id="coverShape" class="select"><option value="circle">Círculo</option><option value="round">Redondeada</option><option value="square">Cuadrada</option></select>
+          </div>
+          <div class="row"><label>Posición</label>
+            <select id="coverPos" class="select">
+              <option value="center">Centro</option>
+              <option value="bl">Abajo izquierda</option>
+              <option value="br">Abajo derecha</option>
+              <option value="tl">Arriba izquierda</option>
+              <option value="tr">Arriba derecha</option>
+            </select>
+          </div>
+          <div class="row"><label>Tamaño</label><span class="rng"><input type="range" id="coverSize" min="0.1" max="0.7" step="0.01" value="0.34" /><span class="val" data-for="coverSize"></span></span></div>
+          <div class="row"><label>Pulso con graves</label><span class="rng"><input type="range" id="coverPulse" min="0" max="0.3" step="0.01" value="0.08" /><span class="val" data-for="coverPulse"></span></span></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Barra de progreso</h2>
+        <div class="row"><label>Mostrar</label><input type="checkbox" id="progShow" /></div>
+        <div class="row"><label>Posición</label>
+          <select id="progPos" class="select"><option value="bottom">Abajo</option><option value="top">Arriba</option></select>
+        </div>
+        <div class="row"><label>Grosor</label><span class="rng"><input type="range" id="progThick" min="2" max="16" step="1" value="6" /><span class="val" data-for="progThick"></span></span></div>
+        <div class="row"><label>Mostrar tiempos</label><input type="checkbox" id="progTime" checked /></div>
+      </section>
+
+      <section class="card">
         <h2>Texto</h2>
         <input type="text" id="title" class="input" placeholder="Título de la canción" />
         <input type="text" id="artist" class="input" placeholder="Artista" />
@@ -164,7 +211,210 @@
     </aside>
   </main>
 
-  <!-- MODAL EXPORTAR -->
+  <!-- ============ AUDIO STUDIO ============ -->
+  <main class="studio view" id="view-studio" hidden>
+    <aside class="panel panel-left">
+      <section class="card">
+        <h2>Biblioteca</h2>
+        <label class="dropzone" id="sDrop">
+          <input type="file" id="sFiles" accept="audio/*,video/mp4,video/webm" multiple hidden />
+          <span class="dz-icon">⬆</span>
+          <span>Sube uno o varios archivos de audio<br /><small>MP3, WAV, FLAC, M4A, OGG, OPUS…</small></span>
+        </label>
+        <div class="lib" id="sList"></div>
+        <div class="row-btns">
+          <button class="btn btn-ghost btn-sm" id="sApplyAll" disabled>Aplicar ajustes a todos</button>
+          <button class="btn btn-ghost btn-sm" id="sConvertAll" disabled>Convertir todos</button>
+        </div>
+      </section>
+    </aside>
+
+    <section class="studio-main" id="sMain">
+      <div class="studio-empty" id="sEmpty">
+        <div class="big">♪</div>
+        <h3>Audio Studio</h3>
+        <p>Sube tus archivos para cambiar nombre, etiquetas, formato, bitrate (hasta 320 kbps), frecuencia de muestreo, canales, volumen, fundidos y recorte. Todo ocurre en tu equipo; nada se sube a ningún servidor.</p>
+      </div>
+
+      <div id="sEditor" hidden>
+        <section class="card">
+          <div class="s-head">
+            <div>
+              <div class="s-title" id="sFileName">—</div>
+              <div class="s-info mono" id="sInfo">—</div>
+            </div>
+            <div class="s-actions">
+              <button class="btn btn-ghost btn-sm" id="sPlay">▶ Escuchar</button>
+              <span class="mono time" id="sTime">0:00 / 0:00</span>
+            </div>
+          </div>
+          <div class="wave-wrap" id="waveWrap">
+            <canvas id="wave" height="160"></canvas>
+          </div>
+          <div class="trim-row">
+            <label>Inicio <input type="number" id="sStart" class="input" min="0" step="0.1" value="0" /> s</label>
+            <label>Fin <input type="number" id="sEnd" class="input" min="0" step="0.1" value="0" /> s</label>
+            <button class="btn btn-ghost btn-sm" id="sTrimReset">Todo el audio</button>
+            <span class="mono time" id="sOutDur">Salida: 0:00</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Etiquetas (metadatos)</h2>
+          <div class="grid3">
+            <div class="field"><label>Título</label><input type="text" id="tTitle" class="input w100" /></div>
+            <div class="field"><label>Artista</label><input type="text" id="tArtist" class="input w100" /></div>
+            <div class="field"><label>Álbum</label><input type="text" id="tAlbum" class="input w100" /></div>
+            <div class="field"><label>Artista del álbum</label><input type="text" id="tAlbumArtist" class="input w100" /></div>
+            <div class="field"><label>Año</label><input type="number" id="tYear" class="input w100" min="0" max="2999" /></div>
+            <div class="field"><label>Género</label><input type="text" id="tGenre" class="input w100" /></div>
+            <div class="field"><label>Pista nº</label><input type="number" id="tTrack" class="input w100" min="0" /></div>
+            <div class="field"><label>BPM</label><input type="number" id="tBpm" class="input w100" min="0" /></div>
+            <div class="field"><label>Comentario</label><input type="text" id="tComment" class="input w100" /></div>
+          </div>
+          <div class="cover-row">
+            <div class="cover-box" id="tCoverBox">Sin portada</div>
+            <div class="inline">
+              <label class="btn btn-ghost btn-sm">Subir portada<input type="file" id="tCover" accept="image/png,image/jpeg" hidden /></label>
+              <button class="btn btn-ghost btn-sm" id="tCoverRemove">Quitar</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <aside class="panel panel-right" id="sRight" hidden>
+      <section class="card">
+        <h2>Salida</h2>
+        <div class="field">
+          <label>Nombre del archivo</label>
+          <div class="name-row"><input type="text" id="oName" class="input" /><span class="mono ext" id="oExt">.mp3</span></div>
+        </div>
+        <div class="field">
+          <label>Tipo / formato</label>
+          <select id="oFormat" class="select w100">
+            <option value="mp3">MP3</option>
+            <option value="m4a">AAC (M4A)</option>
+            <option value="opus">Opus (OGG)</option>
+            <option value="flac">FLAC (sin pérdida)</option>
+            <option value="wav">WAV (PCM sin comprimir)</option>
+          </select>
+        </div>
+        <div class="field" id="fBitrate">
+          <label>Bitrate: <b id="oBitrateVal" class="mono">320 kbps</b></label>
+          <select id="oBitrate" class="select w100">
+            <option value="64">64 kbps</option>
+            <option value="96">96 kbps</option>
+            <option value="128">128 kbps</option>
+            <option value="160">160 kbps</option>
+            <option value="192">192 kbps</option>
+            <option value="256">256 kbps</option>
+            <option value="320" selected>320 kbps (máx.)</option>
+          </select>
+        </div>
+        <div class="field" id="fBits" hidden>
+          <label>Profundidad de bits</label>
+          <select id="oBits" class="select w100">
+            <option value="16">16 bits</option>
+            <option value="24">24 bits</option>
+            <option value="32f">32 bits float</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Frecuencia de muestreo</label>
+          <select id="oRate" class="select w100"></select>
+        </div>
+        <div class="field">
+          <label>Canales</label>
+          <select id="oChannels" class="select w100">
+            <option value="2">Estéreo</option>
+            <option value="1">Mono</option>
+          </select>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Procesado</h2>
+        <div class="row"><label>Ganancia</label><span class="rng"><input type="range" id="oGain" min="-12" max="12" step="0.5" value="0" /><span class="val mono" id="oGainVal">0 dB</span></span></div>
+        <div class="row"><label>Normalizar (pico −1 dB)</label><input type="checkbox" id="oNorm" /></div>
+        <div class="row"><label>Fundido de entrada</label><span class="rng"><input type="range" id="oFadeIn" min="0" max="10" step="0.1" value="0" /><span class="val mono" id="oFadeInVal">0 s</span></span></div>
+        <div class="row"><label>Fundido de salida</label><span class="rng"><input type="range" id="oFadeOut" min="0" max="10" step="0.1" value="0" /><span class="val mono" id="oFadeOutVal">0 s</span></span></div>
+      </section>
+
+      <section class="card">
+        <button class="btn btn-primary w100" id="oConvert">Convertir y descargar</button>
+        <button class="btn btn-ghost w100 mt8" id="oUse">Usar en el visualizador</button>
+        <div class="progress mt8" id="oProgWrap" hidden><div id="oProg"></div></div>
+        <p class="note mt8" id="oNote"></p>
+      </section>
+    </aside>
+  </main>
+
+  <!-- ============ DESCARGAR ============ -->
+  <main class="download view" id="view-download" hidden>
+    <div class="dl-inner">
+      <header class="dl-hero">
+        <h1>Music Visualizer <b>para escritorio</b></h1>
+        <p>La misma app, instalada en tu PC: funciona sin conexión, guarda directo a disco y exporta con <b>FFmpeg nativo</b> y aceleración por GPU (NVENC, Quick Sync, AMF, VideoToolbox) para 4K y 120 fps.</p>
+        <div class="dl-status mono" id="dlStatus">Buscando la última versión…</div>
+      </header>
+
+      <div class="dl-cards">
+        <article class="dl-card" data-os="windows">
+          <div class="os-ico">⊞</div>
+          <h3>Windows</h3>
+          <p>Windows 10 / 11 · 64 bits</p>
+          <a class="btn btn-primary" id="dlWin" href="#" target="_blank" rel="noopener">Descargar .exe</a>
+        </article>
+        <article class="dl-card" data-os="mac">
+          <div class="os-ico"></div>
+          <h3>macOS</h3>
+          <p>Apple Silicon (M1+) e Intel</p>
+          <div class="dl-pair">
+            <a class="btn btn-primary" id="dlMacArm" href="#" target="_blank" rel="noopener">Apple Silicon</a>
+            <a class="btn btn-ghost" id="dlMacX64" href="#" target="_blank" rel="noopener">Intel</a>
+          </div>
+        </article>
+        <article class="dl-card" data-os="linux">
+          <div class="os-ico">🐧</div>
+          <h3>Linux</h3>
+          <p>AppImage · x64</p>
+          <a class="btn btn-primary" id="dlLinux" href="#" target="_blank" rel="noopener">Descargar AppImage</a>
+        </article>
+      </div>
+
+      <div class="dl-row">
+        <section class="card">
+          <h2>Instalar como app desde el navegador</h2>
+          <p class="note">Sin descargar nada: instala la web como aplicación (Chrome, Edge). Usa el exportador del navegador (WebCodecs).</p>
+          <button class="btn btn-ghost mt8" id="btnPwa" disabled>Instalar web como app</button>
+        </section>
+        <section class="card">
+          <h2>Web vs. escritorio</h2>
+          <table class="cmp">
+            <tr><th></th><th>Web</th><th>Escritorio</th></tr>
+            <tr><td>Exportar hasta 4K / 120 fps</td><td>Si tu GPU lo soporta</td><td>Siempre (FFmpeg)</td></tr>
+            <tr><td>Aceleración GPU</td><td>WebCodecs</td><td>NVENC / QSV / AMF / VideoToolbox</td></tr>
+            <tr><td>Códecs</td><td>Los del navegador</td><td>H.264, HEVC, AV1, VP9</td></tr>
+            <tr><td>Guardado a disco</td><td>Chrome / Edge</td><td>Siempre</td></tr>
+            <tr><td>Sin conexión</td><td>Con la instalación PWA</td><td>Sí</td></tr>
+          </table>
+        </section>
+      </div>
+
+      <section class="card">
+        <h2>Compilar tú mismo</h2>
+        <pre class="code">git clone https://github.com/IkerPlays/MusicVisualizer.git
+cd MusicVisualizer/desktop
+npm install
+npm start          # ejecutar en desarrollo
+npm run dist       # generar instalador para tu sistema</pre>
+        <p class="note">Las versiones oficiales se generan solas con GitHub Actions al publicar una etiqueta <span class="mono">v*</span>.</p>
+      </section>
+    </div>
+  </main>
+
+  <!-- ============ MODAL EXPORTAR ============ -->
   <dialog id="exportDlg" class="modal">
     <form method="dialog" id="exportForm" onsubmit="return false">
       <header class="modal-head">
@@ -173,6 +423,14 @@
       </header>
 
       <div class="modal-body" id="exportBody">
+        <div class="presets-row" id="xPresets">
+          <button type="button" class="pill" data-p="yt1080">YouTube 1080p60</button>
+          <button type="button" class="pill" data-p="yt4k">YouTube 4K60</button>
+          <button type="button" class="pill" data-p="4k120">4K 120 fps</button>
+          <button type="button" class="pill" data-p="short">Shorts / TikTok</button>
+          <button type="button" class="pill" data-p="ig">Instagram 4:5</button>
+        </div>
+
         <div class="grid2">
           <div class="field">
             <label for="xRes">Resolución</label>
@@ -221,11 +479,26 @@
               <option value="10">Primeros 10 s (prueba)</option>
             </select>
           </div>
+          <div class="field">
+            <label for="xHw">Aceleración</label>
+            <select id="xHw" class="select w100">
+              <option value="no-preference">Automática</option>
+              <option value="prefer-hardware">Preferir GPU</option>
+              <option value="prefer-software">Preferir CPU</option>
+            </select>
+          </div>
+          <div class="field" id="fEngine" hidden>
+            <label for="xEngine">Motor (escritorio)</label>
+            <select id="xEngine" class="select w100">
+              <option value="ffmpeg">FFmpeg nativo (recomendado)</option>
+              <option value="webcodecs">WebCodecs (Chromium)</option>
+            </select>
+          </div>
         </div>
 
         <div class="summary" id="xSummary"></div>
         <div class="warn" id="xWarn" hidden></div>
-        <p class="note">Se renderiza fotograma a fotograma (no en tiempo real), así que no se pierden frames y suele tardar menos que la canción. La velocidad depende de tu GPU/CPU. En Chrome y Edge se guarda directo a disco.</p>
+        <p class="note" id="xNote">Se renderiza fotograma a fotograma (no en tiempo real), así que no se pierden frames. La velocidad depende de tu GPU/CPU. En Chrome y Edge se guarda directo a disco.</p>
       </div>
 
       <div class="progress-wrap" id="xProgressWrap" hidden>
@@ -243,5 +516,7 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
   <script src="app.js"></script>
+  <script src="studio.js"></script>
+  <script src="download.js"></script>
 </body>
 </html>

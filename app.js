@@ -33,7 +33,12 @@
     bass: 0,
     bassFlash: 0,
     dt: 1,
+    coverImg: null,
+    curTime: 0,
+    curDur: 0,
+    file: null,
   };
+  const desktop = window.mvlDesktop || null; // puente de la app de escritorio (Electron)
 
   const RATIOS = { "16:9": [16, 9], "9:16": [9, 16], "1:1": [1, 1], "4:5": [4, 5] };
   const BASE_SHORT = 720;
@@ -95,8 +100,9 @@
   /* ---------- Ajustes persistentes ---------- */
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
     "vignette", "bgPulse", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
-    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "vol"];
-  const LS_KEY = "mvl-settings-v3";
+    "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
+    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine", "vol"];
+  const LS_KEY = "mvl-settings-v4";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
     const el = $(id);
@@ -164,6 +170,7 @@
     if (audio.src) URL.revokeObjectURL(audio.src);
     audio.src = URL.createObjectURL(file);
     audio.load();
+    state.file = file;
     state.fileBuf = null;
     file.arrayBuffer().then((b) => { state.fileBuf = b; }).catch(() => {});
     $("dzText").textContent = file.name;
@@ -662,6 +669,80 @@
     ctx.fill();
   }
 
+  function roundedPath(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function drawCover() {
+    const img = state.coverImg;
+    if (!img) return;
+    const W = canvas.width, H = canvas.height, m = Math.min(W, H);
+    const size = m * num("coverSize") * (1 + state.bass * num("coverPulse"));
+    const pos = val("coverPos");
+    const pad = m * 0.05;
+    let cx = W / 2, cy = H / 2;
+    if (pos === "bl") { cx = pad + size / 2; cy = H - pad - size / 2; }
+    else if (pos === "br") { cx = W - pad - size / 2; cy = H - pad - size / 2; }
+    else if (pos === "tl") { cx = pad + size / 2; cy = pad + size / 2; }
+    else if (pos === "tr") { cx = W - pad - size / 2; cy = pad + size / 2; }
+    const x = cx - size / 2, y = cy - size / 2;
+    ctx.save();
+    const shape = val("coverShape");
+    if (shape === "circle") { ctx.beginPath(); ctx.arc(cx, cy, size / 2, 0, Math.PI * 2); ctx.closePath(); }
+    else if (shape === "round") roundedPath(x, y, size, size, size * 0.14);
+    else { ctx.beginPath(); ctx.rect(x, y, size, size); }
+    ctx.clip();
+    const s = Math.max(size / img.width, size / img.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, cx - (img.width * s) / 2, cy - (img.height * s) / 2, img.width * s, img.height * s);
+    ctx.restore();
+    // aro
+    ctx.save();
+    ctx.lineWidth = Math.max(2, 3 * K);
+    ctx.strokeStyle = val("colA");
+    ctx.globalAlpha = 0.9;
+    if (shape === "circle") { ctx.beginPath(); ctx.arc(cx, cy, size / 2, 0, Math.PI * 2); }
+    else if (shape === "round") roundedPath(x, y, size, size, size * 0.14);
+    else { ctx.beginPath(); ctx.rect(x, y, size, size); }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawProgress() {
+    if (!$("progShow").checked || !state.curDur) return;
+    const W = canvas.width, H = canvas.height;
+    const th = num("progThick") * K;
+    const padX = W * 0.06;
+    const fs = Math.round(Math.min(W, H) * 0.022);
+    const showT = $("progTime").checked;
+    const y = val("progPos") === "top" ? H * 0.045 : H * 0.945;
+    const frac = Math.max(0, Math.min(1, state.curTime / state.curDur));
+    const x0 = padX + (showT ? fs * 3.2 : 0), x1 = W - padX - (showT ? fs * 3.2 : 0);
+    ctx.save();
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = "#ffffff";
+    roundedPath(x0, y - th / 2, x1 - x0, th, th / 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = makeFill(x0, 0, x1, 0);
+    if (frac > 0) { roundedPath(x0, y - th / 2, Math.max(th, (x1 - x0) * frac), th, th / 2); ctx.fill(); }
+    if (showT) {
+      ctx.fillStyle = val("textColor");
+      ctx.font = `500 ${fs}px "JetBrains Mono", monospace`;
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "right";
+      ctx.fillText(fmt(state.curTime), x0 - fs * 0.6, y);
+      ctx.textAlign = "left";
+      ctx.fillText(fmt(state.curDur), x1 + fs * 0.6, y);
+    }
+    ctx.restore();
+  }
+
   function drawText() {
     const W = canvas.width, H = canvas.height;
     const title = val("title"), artist = val("artist");
@@ -707,7 +788,9 @@
     ctx = mctx;
     compositeLayer();
     drawVignette();
+    drawCover();
     drawText();
+    drawProgress();
   }
 
   let lastT = performance.now();
@@ -715,7 +798,11 @@
     requestAnimationFrame(loop);
     state.dt = Math.max(0.3, Math.min(3, ((now || performance.now()) - lastT) / (1000 / 60)));
     lastT = now || performance.now();
-    if (!state.exporting) render();
+    if (!state.exporting) {
+      state.curTime = audio.currentTime || 0;
+      state.curDur = audio.duration || 0;
+      render();
+    }
   }
 
   /* ---------- Exportación offline (WebCodecs + mediabunny) ---------- */
@@ -761,7 +848,27 @@
       `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>`;
 
     const warns = [];
-    if (!hasWebCodecs()) {
+    if (useFfmpeg()) {
+      let probe = null;
+      try { probe = await getFfmpegEncoders(); } catch (_) {}
+      if (token !== sumToken) return;
+      const sel = $("xCodec");
+      const prev = sel.value || state.prefCodec;
+      sel.innerHTML = "";
+      const ids = probe ? Object.keys(probe.encoders).filter((k) => probe.encoders[k].length) : [];
+      CODECS.filter((c) => ids.includes(c.id)).forEach((c) => {
+        const best = probe.encoders[c.id][0];
+        const o = document.createElement("option");
+        o.value = c.id;
+        o.textContent = `${c.label.replace(/ \(.*\)/, "")} · ${best.hw ? "GPU" : "CPU"} (${best.name})`;
+        sel.appendChild(o);
+      });
+      if (prev && ids.includes(prev)) sel.value = prev;
+      $("xStart").disabled = !sel.options.length;
+      if (!probe) warns.push("No se pudo iniciar FFmpeg en esta instalación. Cambia el motor a WebCodecs.");
+      else if (!sel.options.length) warns.push("FFmpeg no tiene encoders de vídeo disponibles.");
+      else warns.push(`FFmpeg ${probe.version}: ${p.w}×${p.h} a ${p.fps} fps. Con aceleración GPU suele ir rápido; con CPU (x264/x265) 4K a 120 fps puede tardar.`);
+    } else if (!hasWebCodecs()) {
       warns.push("Tu navegador no soporta WebCodecs. Usa Chrome, Edge o Safari actualizados.");
       $("xCodec").innerHTML = "";
       $("xStart").disabled = true;
@@ -789,11 +896,137 @@
     $("xWarn").hidden = warns.length === 0;
     $("xWarn").innerHTML = warns.join("<br>");
   }
-  ["xRes", "xFps", "xQuality", "xBitrate", "xRange"].forEach((id) => $(id).addEventListener("input", updateSummary));
+  ["xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine"].forEach((id) => $(id).addEventListener("input", updateSummary));
+
+  // Presets rápidos de exportación
+  const XP = {
+    yt1080: { res: "1080", fps: "60" },
+    yt4k: { res: "2160", fps: "60" },
+    "4k120": { res: "2160", fps: "120" },
+    short: { res: "1080", fps: "30", ratio: "9:16" },
+    ig: { res: "1080", fps: "30", ratio: "4:5" },
+  };
+  $("xPresets").addEventListener("click", (e) => {
+    const b = e.target.closest(".pill");
+    if (!b) return;
+    const pr = XP[b.dataset.p];
+    $("xRes").value = pr.res; $("xFps").value = pr.fps;
+    if (pr.ratio) setRatioUI(pr.ratio);
+    saveSettings();
+    updateSummary();
+  });
+
+  /* ---------- Motor FFmpeg nativo (solo app de escritorio) ---------- */
+  const useFfmpeg = () => !!desktop && val("xEngine") === "ffmpeg";
+  async function getFfmpegEncoders() {
+    if (!state.ffProbe) state.ffProbe = await desktop.probeEncoders();
+    state.ffEnc = state.ffProbe.encoders;
+    return state.ffProbe;
+  }
+
+  async function grabFrame(w, h) {
+    // Lee los píxeles del canvas en RGBA. VideoFrame evita el viaje lento de getImageData.
+    if (typeof VideoFrame !== "undefined") {
+      const vf = new VideoFrame(canvas, { timestamp: 0 });
+      try {
+        const buf = new Uint8Array(w * h * 4);
+        await vf.copyTo(buf, { format: "RGBA" });
+        return buf;
+      } catch (_) { /* navegador sin conversión: caemos a getImageData */ }
+      finally { vf.close(); }
+    }
+    return new Uint8Array(mctx.getImageData(0, 0, w, h).data.buffer);
+  }
+
+  async function exportWithFfmpeg(p, codec) {
+    const list = (state.ffEnc && state.ffEnc[codec.id]) || [];
+    const pref = val("xHw");
+    const enc = list.find((e) => (pref === "prefer-software" ? !e.hw : pref === "prefer-hardware" ? e.hw : true)) || list[0];
+    if (!enc) { toast("No hay encoder FFmpeg para ese códec.", "error"); return; }
+    const ext = codec.container;
+    const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
+    const outPath = await desktop.pickSavePath({ defaultName: fileName, ext });
+    if (!outPath) return;
+
+    state.exporting = true; state.cancelled = false;
+    $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
+    $("xStart").disabled = true; $("xCancel").textContent = "Cancelar exportación";
+    $("btnExport").disabled = true;
+    audio.pause();
+    const bar = $("xBar"), txt = $("xProgTxt");
+    bar.style.width = "0%";
+    txt.textContent = `Iniciando FFmpeg (${enc.name})…`;
+
+    let failed = null;
+    try {
+      const song = await decodeSong();
+      const sr = song.sampleRate;
+      const totalSamples = Math.min(song.length, Math.ceil(p.dur * sr));
+      const mono = new Float32Array(totalSamples);
+      for (let c = 0; c < song.numberOfChannels; c++) {
+        const d = song.getChannelData(c);
+        for (let i = 0; i < totalSamples; i++) mono[i] += d[i] / song.numberOfChannels;
+      }
+      setRatio(state.ratio, p.short);
+      state.smoothed = null; state.offline = true; state.dt = 60 / p.fps;
+      smoothMag.fill(0); state.bassFlash = 0;
+
+      const r = await desktop.exportStart({
+        path: outPath, w: p.w, h: p.h, fps: p.fps, dur: p.dur,
+        codec: codec.id, encoder: enc.name, bitrate: p.bps, audio: state.fileBuf,
+      });
+      if (!r.ok) throw new Error(r.error || "FFmpeg no arrancó");
+
+      const total = Math.ceil(p.dur * p.fps);
+      const t0 = performance.now();
+      let lastUI = 0, inflight = Promise.resolve({ ok: true });
+      for (let i = 0; i < total; i++) {
+        if (state.cancelled) break;
+        const t = i / p.fps;
+        offlineFrame(mono, sr, t, state.dt);
+        state.curTime = t; state.curDur = p.dur;
+        render();
+        const buf = await grabFrame(p.w, p.h);
+        const prev = await inflight;
+        if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
+        inflight = desktop.exportFrame(buf);
+
+        const now = performance.now();
+        if (now - lastUI > 150) {
+          lastUI = now;
+          const el = (now - t0) / 1000, done = (i + 1) / total;
+          const eta = el / Math.max(done, 0.001) - el;
+          bar.style.width = (done * 100).toFixed(1) + "%";
+          txt.textContent = `FFmpeg ${enc.name} · ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${total} · ${((i + 1) / Math.max(el, 0.001)).toFixed(0)} fps · ×${(t / Math.max(el, 0.001)).toFixed(1)} tiempo real · quedan ~${fmt(eta)}`;
+          await yieldUI();
+        }
+      }
+      const last = await inflight;
+      if (!last.ok && !state.cancelled) throw new Error(last.error || "Error escribiendo en FFmpeg");
+      if (state.cancelled) { await desktop.exportCancel(); }
+      else {
+        txt.textContent = "Finalizando archivo…";
+        const fin = await desktop.exportFinish();
+        if (!fin.ok) throw new Error(fin.error || "FFmpeg terminó con error");
+        toast(`Vídeo guardado en ${outPath}`, "ok");
+        desktop.showItem(outPath);
+      }
+    } catch (err) {
+      failed = err;
+      try { await desktop.exportCancel(); } catch (_) {}
+    }
+    state.offline = false; state.exporting = false; state.dt = 1;
+    setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
+    $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
+    $("exportDlg").close();
+    if (failed) toast("La exportación falló: " + (failed.message || failed), "error");
+    else if (state.cancelled) toast("Exportación cancelada.");
+  }
   $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); });
 
   function openExport() {
     if (!state.hasAudio || state.exporting) return;
+    $("fEngine").hidden = !desktop;
     $("xProgressWrap").hidden = true;
     $("exportBody").hidden = false;
     $("xStart").textContent = "Empezar exportación";
@@ -822,6 +1055,7 @@
     const codec = CODECS.find((c) => c.id === val("xCodec"));
     if (!codec) { toast("Elige un códec disponible.", "error"); return; }
     if (!p.dur) { toast("No se pudo leer la duración del audio.", "error"); return; }
+    if (useFfmpeg()) return exportWithFfmpeg(p, codec);
 
     // 1) Destino del archivo (hay que pedirlo en el gesto del usuario)
     const ext = codec.container;
@@ -878,7 +1112,7 @@
       const format = ext === "mp4" ? new m.Mp4OutputFormat() : new m.WebMOutputFormat();
       output = new m.Output({ format, target });
 
-      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2 });
+      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, hardwareAcceleration: val("xHw") });
       output.addVideoTrack(video, { frameRate: p.fps });
 
       const audioCodec = await m.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), { numberOfChannels: nCh, sampleRate: sr });
@@ -917,6 +1151,7 @@
         const t = i / p.fps;
         await feedAudio(t + 1);
         offlineFrame(mono, sr, t, state.dt);
+        state.curTime = t; state.curDur = p.dur;
         render();
         await video.add(t, 1 / p.fps);
 
@@ -977,10 +1212,56 @@
     else if (state.cancelled) toast("Exportación cancelada.");
   });
 
+  /* ---------- Imagen central ---------- */
+  $("coverImage").addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const img = new Image();
+    img.onload = () => { state.coverImg = img; $("coverOpts").style.display = ""; $("coverRemove").style.display = ""; };
+    img.src = URL.createObjectURL(f);
+  });
+  $("coverRemove").addEventListener("click", () => {
+    state.coverImg = null;
+    $("coverOpts").style.display = "none";
+    $("coverRemove").style.display = "none";
+    $("coverImage").value = "";
+  });
+
+  /* ---------- Pestañas ---------- */
+  function showView(v) {
+    document.querySelectorAll(".view").forEach((el) => { el.hidden = el.id !== "view-" + v; });
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === v));
+    $("vizActions").style.visibility = v === "visualizer" ? "visible" : "hidden";
+    if (v !== "visualizer" && !audio.paused) audio.pause();
+    document.dispatchEvent(new CustomEvent("mvl:view", { detail: v }));
+  }
+  $("tabs").addEventListener("click", (e) => {
+    const t = e.target.closest(".tab");
+    if (t) showView(t.dataset.view);
+  });
+  $("btnToStudio").addEventListener("click", () => {
+    showView("studio");
+    if (state.file) document.dispatchEvent(new CustomEvent("mvl:to-studio", { detail: state.file }));
+  });
+
+  window.MVL = {
+    state, toast, showView, desktop,
+    loadAudio: (f) => { showView("visualizer"); return loadAudio(f); },
+    getMB: () => loadMB(),
+  };
+
   /* ---------- Init ---------- */
   setRatio("16:9");
   loadSettings();
   refreshVals();
   requestAnimationFrame(loop);
 
+  if (desktop) {
+    document.body.classList.add("is-desktop");
+    $("tabDownload").hidden = true;
+    $("xNote").textContent = "Con FFmpeg nativo se aprovecha la GPU (NVENC, Quick Sync, AMF, VideoToolbox) o la CPU (x264/x265). Se guarda directo en la ruta que elijas.";
+  }
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
 })();
