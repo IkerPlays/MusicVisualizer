@@ -187,7 +187,7 @@
     state.time = new Uint8Array(state.analyser.fftSize);
   }
 
-  async function loadAudio(file) {
+  async function loadAudio(file, quiet) {
     if (!file) return;
     if (!file.type.startsWith("audio") && !/\.(mp3|wav|ogg|m4a|flac|aac|opus|webm)$/i.test(file.name)) {
       toast("Ese archivo no parece ser audio.", "error");
@@ -205,15 +205,57 @@
     state.hasAudio = true;
     ["btnPlay", "seek", "btnExport", "btnSnap"].forEach((id) => ($(id).disabled = false));
     $("emptyHint").classList.add("hidden");
-    toast("Audio cargado", "ok");
+    if (!quiet) toast("Audio cargado", "ok");
     saveSettings();
   }
 
-  $("audioFile").addEventListener("change", (e) => loadAudio(e.target.files[0]));
+  // ---- Lote: varios audios a la vez ----
+  state.batch = [];
+  const isAudioFile = (f) => f.type.startsWith("audio") || /\.(mp3|wav|ogg|m4a|flac|aac|opus|webm)$/i.test(f.name);
+  function takeFiles(list) {
+    const files = [...(list || [])].filter(isAudioFile);
+    if (!files.length) { if (list && list.length) toast("Ese archivo no parece ser audio.", "error"); return; }
+    state.batch = files.length > 1 ? files : [];
+    $("title").value = "";
+    loadAudio(files[0]);
+    $("fBatch").hidden = files.length < 2;
+    if (files.length > 1) {
+      $("batchList").textContent = `${files.length} audios: ` + files.map((f) => f.name.replace(/\.[^.]+$/, "")).join(" · ");
+      toast(`${files.length} audios cargados: elige en Exportar si quieres un vídeo por canción o uno solo.`, "ok");
+    }
+  }
+  async function waitReady() {
+    for (let k = 0; k < 400; k++) {
+      if (state.fileBuf && audio.readyState >= 1 && isFinite(audio.duration) && audio.duration > 0) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("No se pudo leer uno de los audios del lote.");
+  }
+  async function mergeBatch(files) {
+    initAudio();
+    const bufs = [];
+    for (const f of files) bufs.push(await state.audioCtx.decodeAudioData(await f.arrayBuffer()));
+    const sr = bufs[0].sampleRate, total = bufs.reduce((s, b) => s + b.length, 0);
+    const pcm = new DataView(new ArrayBuffer(44 + total * 4));
+    const wr = (o, s) => { for (let i = 0; i < s.length; i++) pcm.setUint8(o + i, s.charCodeAt(i)); };
+    wr(0, "RIFF"); pcm.setUint32(4, 36 + total * 4, true); wr(8, "WAVEfmt "); pcm.setUint32(16, 16, true);
+    pcm.setUint16(20, 1, true); pcm.setUint16(22, 2, true); pcm.setUint32(24, sr, true); pcm.setUint32(28, sr * 4, true);
+    pcm.setUint16(32, 4, true); pcm.setUint16(34, 16, true); wr(36, "data"); pcm.setUint32(40, total * 4, true);
+    let o = 44;
+    for (const b of bufs) {
+      const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L;
+      for (let i = 0; i < b.length; i++, o += 4) {
+        pcm.setInt16(o, Math.max(-1, Math.min(1, L[i])) * 32767, true);
+        pcm.setInt16(o + 2, Math.max(-1, Math.min(1, R[i])) * 32767, true);
+      }
+    }
+    return new File([pcm.buffer], "Lote.wav", { type: "audio/wav" });
+  }
+  $("audioFile").addEventListener("change", (e) => takeFiles(e.target.files));
   const dz = $("dropzone");
   ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("drag"); }));
   ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("drag"); }));
-  dz.addEventListener("drop", (e) => loadAudio(e.dataTransfer.files[0]));
+  dz.addEventListener("drop", (e) => takeFiles(e.dataTransfer.files));
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => {
     e.preventDefault();
@@ -1363,6 +1405,17 @@
     return new Uint8Array(mctx.getImageData(0, 0, w, h).data.buffer);
   }
 
+  // Igual que grabFrame, pero el VideoFrame captura el canvas al instante y la lectura sigue en segundo plano:
+  // así la GPU ya puede dibujar el siguiente fotograma mientras éste se copia a memoria.
+  function grabStart(w, h) {
+    if (typeof VideoFrame === "undefined") return grabFrame(w, h);
+    let vf;
+    try { vf = new VideoFrame(canvas, { timestamp: 0 }); } catch (_) { return grabFrame(w, h); }
+    const buf = bufPool.pop();
+    const out = buf && buf.length === w * h * 4 ? buf : new Uint8Array(w * h * 4);
+    return vf.copyTo(out, { format: "RGBA" }).then(() => out, () => grabFrame(w, h)).finally(() => vf.close());
+  }
+
   // Regulador de uso: tras cada fotograma espera work*(1/u-1) ms, así la GPU trabaja ~u % del tiempo.
   function makeThrottle() {
     const u = Math.min(1, Math.max(0.3, (parseInt(val("xGpu"), 10) || 100) / 100));
@@ -1384,8 +1437,11 @@
     if (!enc) { toast("No hay encoder FFmpeg para ese códec.", "error"); return; }
     const ext = codec.container;
     const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
-    const outPath = await desktop.pickSavePath({ defaultName: fileName, ext });
+    let outPath;
+    if (state.batchRun && state.batchDir) outPath = state.batchDir + (state.batchDir.includes("\\") ? "\\" : "/") + fileName;
+    else outPath = await desktop.pickSavePath({ defaultName: fileName, ext });
     if (!outPath) return;
+    if (state.batchRun && !state.batchDir) state.batchDir = outPath.replace(/[\\/][^\\/]*$/, "");
 
     state.exporting = true; state.cancelled = false;
     if (!isNative) document.body.classList.add("exporting"); keepAwake(true);
@@ -1420,26 +1476,31 @@
       const total = Math.ceil(p.dur * p.fps);
       const t0 = performance.now();
       let lastUI = 0, inflight = Promise.resolve({ ok: true });
-      let rollT = t0, rollI = 0, rollFps = 0, lastBuf = null;
+      let rollT = t0, rollI = 0, rollFps = 0;
       const throttle = makeThrottle();
+      const DEPTH = 3; // fotogramas en vuelo: dibujo + lectura + envío a FFmpeg a la vez
+      const queue = [];
+      let lastP = null;
+      const send = async (bp) => {
+        const buf = await bp;
+        const prev = await inflight;
+        if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
+        const keep = p.half;
+        inflight = desktop.exportFrame(buf).then((r) => { if (!keep && bufPool.length < DEPTH + 2) bufPool.push(buf); return r; });
+      };
       for (let i = 0; i < total; i++) {
         if (state.cancelled) break;
         await throttle();
         const t = i / p.fps;
-        let buf;
-        if (p.half && (i & 1) && lastBuf) buf = lastBuf; // repite el fotograma anterior sin dibujar ni leer la GPU
+        if (p.half && (i & 1) && lastP) { /* repite el anterior sin dibujar */ }
         else {
           offlineFrame(mono, sr, t, state.dt);
           state.curTime = t; state.curDur = p.dur;
           render();
-          buf = await grabFrame(p.w, p.h);
+          lastP = grabStart(p.w, p.h);
         }
-        const prev = await inflight;
-        if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
-        const keep = p.half;
-        lastBuf = buf;
-        inflight = desktop.exportFrame(buf).then((r) => { if (!keep && bufPool.length < 3) bufPool.push(buf); return r; });
-
+        queue.push(lastP);
+        if (queue.length >= DEPTH) await send(queue.shift());
         const now = performance.now();
         if (now - lastUI > 150) {
           lastUI = now;
@@ -1453,6 +1514,7 @@
           await yieldUI();
         }
       }
+      if (!state.cancelled) while (queue.length) await send(queue.shift());
       const last = await inflight;
       if (!last.ok && !state.cancelled) throw new Error(last.error || "Error escribiendo en FFmpeg");
       if (state.cancelled) { await desktop.exportCancel(); }
@@ -1471,8 +1533,9 @@
     state.offline = false; state.exporting = false; state.dt = 1; document.body.classList.remove("exporting"); keepAwake(false);
     setRatio(state.ratio); state.smoothed = null; audio.currentTime = 0;
     $("btnExport").disabled = false; $("xCancel").textContent = "Cancelar";
+    state.exportResult = failed ? "fail" : state.cancelled ? "cancel" : "ok";
     if (failed) showExportError(failed);
-    else { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
+    else if (!state.batchRun || state.cancelled) { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
   }
   $("xCodec").addEventListener("input", () => { state.prefCodec = val("xCodec"); updateSummary(); });
 
@@ -1501,7 +1564,8 @@
     return await state.audioCtx.decodeAudioData(state.fileBuf.slice(0));
   }
 
-  $("xStart").addEventListener("click", async () => {
+  async function runExport() {
+    state.exportResult = "cancel";
     if (state.exporting) return;
     const p = exportParams();
     const codec = CODECS.find((c) => c.id === val("xCodec"));
@@ -1513,7 +1577,7 @@
     const ext = codec.container;
     const fileName = `${safeName()}_${p.w}x${p.h}_${p.fps}fps.${ext}`;
     let fileHandle = null;
-    if (window.showSaveFilePicker && !isNative) {
+    if (window.showSaveFilePicker && !isNative && !state.batchRun) {
       try {
         fileHandle = await window.showSaveFilePicker({
           suggestedName: fileName,
@@ -1678,8 +1742,46 @@
     audio.currentTime = 0;
     $("btnExport").disabled = false;
     $("xCancel").textContent = "Cancelar";
+    state.exportResult = failed ? "fail" : state.cancelled ? "cancel" : "ok";
     if (failed) showExportError(failed);
-    else { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
+    else if (!state.batchRun || state.cancelled) { $("exportDlg").close(); if (state.cancelled) toast("Exportación cancelada."); }
+  }
+
+  $("xStart").addEventListener("click", async () => {
+    if (state.exporting || state.batchRun) return;
+    const files = state.batch;
+    if (!(files && files.length > 1)) return runExport();
+    try {
+      if (val("xBatch") === "merge") {
+        $("batchTag").hidden = false; $("batchTag").textContent = "Uniendo audios…";
+        $("exportBody").hidden = true; $("xProgressWrap").hidden = false;
+        const merged = await mergeBatch(files);
+        $("title").value = "Lote";
+        await loadAudio(merged, true); await waitReady();
+        $("batchTag").hidden = true; $("xProgressWrap").hidden = true; $("exportBody").hidden = false;
+        state.batch = [];
+        return runExport();
+      }
+      state.batchRun = { i: 0, n: files.length }; state.batchDir = null;
+      let okN = 0;
+      for (let i = 0; i < files.length; i++) {
+        state.batchRun.i = i;
+        $("title").value = files[i].name.replace(/\.[^.]+$/, "");
+        await loadAudio(files[i], true); await waitReady();
+        $("batchTag").hidden = false; $("batchTag").textContent = `Lote ${i + 1}/${files.length} · ${files[i].name}`;
+        await runExport();
+        if (state.exportResult !== "ok") break;
+        okN++;
+      }
+      state.batchRun = null; $("batchTag").hidden = true;
+      if (state.exportResult !== "fail" && $("exportDlg").open) $("exportDlg").close();
+      if (okN === files.length) toast(`Lote completado: ${okN} vídeos exportados.`, "ok");
+      else if (!state.cancelled && state.exportResult !== "fail") toast(`Lote detenido tras ${okN} de ${files.length}.`);
+    } catch (err) {
+      state.batchRun = null; $("batchTag").hidden = true;
+      $("xProgressWrap").hidden = true; $("exportBody").hidden = false;
+      showExportError(err);
+    }
   });
 
   /* ---------- Imagen central ---------- */

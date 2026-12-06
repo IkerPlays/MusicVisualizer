@@ -43,7 +43,7 @@
       <section class="card">
         <h2>Audio</h2>
         <label class="dropzone" id="dropzone">
-          <input type="file" id="audioFile" accept="audio/*" hidden />
+          <input type="file" id="audioFile" accept="audio/*" multiple hidden />
           <span class="dz-icon">♪</span>
           <span id="dzText">Arrastra tu canción o haz clic para subirla</span>
         </label>
@@ -553,10 +553,10 @@ npm run dist       # generar instalador para tu sistema</pre>
             </select>
           </div>
           <div class="field">
-            <label for="xGpu">Límite de uso de GPU</label>
+            <label for="xGpu">Tope de uso de GPU</label>
             <select id="xGpu" class="select w100">
-              <option value="100">100 % (máxima velocidad)</option>
-              <option value="90" selected>90 % (recomendado, como CapCut)</option>
+              <option value="100" selected>Sin límite (máxima velocidad)</option>
+              <option value="90">Máx. 90 % (frena un poco)</option>
               <option value="75">75 % (equipo más fresco)</option>
               <option value="50">50 % (en segundo plano)</option>
             </select>
@@ -571,12 +571,21 @@ npm run dist       # generar instalador para tu sistema</pre>
           </div>
         </div>
 
+        <div class="field" id="fBatch" hidden>
+          <label for="xBatch">Lote de audios</label>
+          <select id="xBatch" class="select w100">
+            <option value="each">Uno por uno (mismos ajustes, un vídeo por canción)</option>
+            <option value="merge">Un solo vídeo con todas las canciones seguidas</option>
+          </select>
+          <div class="dim" id="batchList" style="font-size:12px;margin-top:4px"></div>
+        </div>
         <div class="summary" id="xSummary"></div>
         <div class="warn" id="xWarn" hidden></div>
         <p class="note" id="xNote">Se renderiza fotograma a fotograma (no en tiempo real), así que no se pierden frames. La velocidad depende de tu GPU/CPU. En Chrome y Edge se guarda directo a disco.</p>
       </div>
 
       <div class="progress-wrap" id="xProgressWrap" hidden>
+        <div class="dim" id="batchTag" hidden style="margin-bottom:6px"></div>
         <div class="progress"><div id="xBar"></div></div>
         <div class="progress-txt mono" id="xProgTxt">Preparando…</div>
       </div>
