@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Music Visualizer — Editor</title>
+  <meta name="description" content="Crea visualizadores de música reactivos al audio y expórtalos en vídeo, directamente en el navegador." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">
+        <i></i><i></i><i></i><i></i>
+      </span>
+      <span class="brand-name">Music Visualizer <b>Lab</b></span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnExport" class="btn btn-primary" disabled>
+        <span id="exportLabel">Exportar vídeo</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="editor">
+    <!-- PANEL IZQUIERDO -->
+    <aside class="panel panel-left">
+      <section class="card">
+        <h2>Audio</h2>
+        <label class="dropzone" id="dropzone">
+          <input type="file" id="audioFile" accept="audio/*" hidden />
+          <span class="dz-icon">♪</span>
+          <span id="dzText">Arrastra tu canción o haz clic para subirla</span>
+        </label>
+        <audio id="audio" preload="auto"></audio>
+      </section>
+
+      <section class="card">
+        <h2>Estilo</h2>
+        <div class="style-grid" id="styleGrid">
+          <button class="style-btn active" data-style="bars">Barras</button>
+          <button class="style-btn" data-style="mirror">Espejo</button>
+          <button class="style-btn" data-style="wave">Onda</button>
+          <button class="style-btn" data-style="circle">Circular</button>
+          <button class="style-btn" data-style="dots">Puntos</button>
+          <button class="style-btn" data-style="particles">Partículas</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Formato</h2>
+        <div class="seg" id="ratioSeg">
+          <button class="seg-btn active" data-ratio="16:9">16:9</button>
+          <button class="seg-btn" data-ratio="9:16">9:16</button>
+          <button class="seg-btn" data-ratio="1:1">1:1</button>
+          <button class="seg-btn" data-ratio="4:5">4:5</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- CENTRO -->
+    <section class="stage">
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="canvas" width="1280" height="720"></canvas>
+        <div class="empty-hint" id="emptyHint">Sube una canción para empezar</div>
+      </div>
+
+      <div class="transport">
+        <button id="btnPlay" class="btn-icon" disabled aria-label="Reproducir">
+          <svg id="icoPlay" viewBox="0 0 24 24" width="20" height="20"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>
+          <svg id="icoPause" viewBox="0 0 24 24" width="20" height="20" style="display:none"><path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor"/></svg>
+        </button>
+        <span class="time mono" id="tCur">0:00</span>
+        <input type="range" id="seek" min="0" max="1000" value="0" step="1" disabled />
+        <span class="time mono" id="tDur">0:00</span>
+        <input type="range" id="vol" min="0" max="1" step="0.01" value="1" title="Volumen" />
+      </div>
+    </section>
+
+    <!-- PANEL DERECHO -->
+    <aside class="panel panel-right">
+      <section class="card">
+        <h2>Colores</h2>
+        <div class="row"><label>Color principal</label><input type="color" id="colA" value="#8b5cf6" /></div>
+        <div class="row"><label>Color secundario</label><input type="color" id="colB" value="#22d3ee" /></div>
+        <div class="row"><label>Degradado</label><input type="checkbox" id="gradient" checked /></div>
+        <div class="row"><label>Fondo</label><input type="color" id="bgColor" value="#0b0b12" /></div>
+        <div class="row">
+          <label>Imagen de fondo</label>
+          <label class="btn btn-ghost btn-sm">Subir<input type="file" id="bgImage" accept="image/*" hidden /></label>
+        </div>
+        <div class="row" id="rowBgClear" style="display:none">
+          <label>Oscurecer fondo</label><input type="range" id="bgDim" min="0" max="0.9" step="0.05" value="0.35" />
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Reactividad</h2>
+        <div class="row"><label>Sensibilidad</label><input type="range" id="sens" min="0.3" max="3" step="0.05" value="1.2" /></div>
+        <div class="row"><label>Suavizado</label><input type="range" id="smooth" min="0" max="0.95" step="0.01" value="0.78" /></div>
+        <div class="row"><label>Nº de elementos</label><input type="range" id="count" min="16" max="128" step="4" value="64" /></div>
+        <div class="row"><label>Grosor</label><input type="range" id="thick" min="1" max="20" step="1" value="6" /></div>
+        <div class="row"><label>Brillo (glow)</label><input type="range" id="glow" min="0" max="40" step="1" value="14" /></div>
+      </section>
+
+      <section class="card">
+        <h2>Texto</h2>
+        <input type="text" id="title" class="input" placeholder="Título de la canción" />
+        <input type="text" id="artist" class="input" placeholder="Artista" />
+        <div class="row"><label>Color texto</label><input type="color" id="textColor" value="#ffffff" /></div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
