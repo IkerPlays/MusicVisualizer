@@ -1719,6 +1719,9 @@
   $("updateClose").addEventListener("click", () => { $("updateBar").hidden = true; });
   if (desktop && desktop.onUpdate) {
     let updReady = false;
+    $("appVer").style.cursor = "pointer";
+    $("appVer").title = "Buscar actualizaciones";
+    $("appVer").addEventListener("click", () => { toast("Buscando actualizaciones…"); desktop.updateCheck(); });
     $("updateLink").addEventListener("click", (e) => {
       if (!updReady) return;
       e.preventDefault();
@@ -1734,6 +1737,8 @@
         bar.hidden = false; link.hidden = false; updReady = true;
         link.removeAttribute("target"); link.href = "#"; link.textContent = "Reiniciar y actualizar";
         $("updateTxt").textContent = `Versión ${m.version} lista. Se instalará sola al cerrar la app.`;
+      } else if (m.state === "none") {
+        toast(m.dev ? "Las actualizaciones solo funcionan en la app instalada." : `Estás al día (v${APP_VER}).`, "ok");
       } else if (m.state === "manual") {
         bar.hidden = false; link.hidden = false; updReady = false;
         link.href = m.url; link.textContent = "Descargar";
