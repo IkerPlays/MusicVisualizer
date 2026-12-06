@@ -123,7 +123,7 @@
 
   /* ---------- Ajustes persistentes ---------- */
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
-    "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
+    "bgFx", "lrcPos", "lrcSize", "lrcNext", "lrcOffset", "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
     "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "vol"];
   const LS_KEY = "mvl-settings-v6";
@@ -295,18 +295,19 @@
   /* ---------- Looks completos (estilo + colores + efectos) ---------- */
   const LOOKS = [
     { n: "Neón", style: "bars", a: "#8b5cf6", b: "#22d3ee", bg: "#0b0b12", glow: 14, thick: 10, count: 64, vignette: 0.4 },
-    { n: "Synthwave", style: "peaks", a: "#f472b6", b: "#22d3ee", bg: "#12061a", glow: 22, thick: 12, count: 48, vignette: 0.5 },
+    { n: "Synthwave", fx: "grid", style: "peaks", a: "#f472b6", b: "#22d3ee", bg: "#12061a", glow: 22, thick: 12, count: 48, vignette: 0.5 },
     { n: "Fuego", style: "waves", a: "#f97316", b: "#ef4444", bg: "#120806", glow: 18, thick: 8, count: 72, vignette: 0.5 },
     { n: "Océano", style: "area", a: "#38bdf8", b: "#2dd4bf", bg: "#04121a", glow: 12, thick: 8, count: 80, vignette: 0.35 },
-    { n: "Reactor", style: "radial", a: "#22d3ee", b: "#8b5cf6", bg: "#05060d", glow: 20, thick: 8, count: 56, vignette: 0.45 },
+    { n: "Reactor", fx: "stars", style: "radial", a: "#22d3ee", b: "#8b5cf6", bg: "#05060d", glow: 20, thick: 8, count: 56, vignette: 0.45 },
     { n: "Minimal", style: "mirror", a: "#ffffff", b: "#9ca3af", bg: "#000000", glow: 0, thick: 6, count: 48, vignette: 0 },
     { n: "Matrix", style: "dots", a: "#22c55e", b: "#a3e635", bg: "#030a05", glow: 16, thick: 7, count: 40, vignette: 0.5 },
-    { n: "Estrellas", style: "particles", a: "#fde68a", b: "#f472b6", bg: "#06060f", glow: 24, thick: 8, count: 64, vignette: 0.55 },
+    { n: "Estrellas", fx: "stars", style: "particles", a: "#fde68a", b: "#f472b6", bg: "#06060f", glow: 24, thick: 8, count: 64, vignette: 0.55 },
     { n: "Pulso", style: "ring", a: "#ef4444", b: "#f97316", bg: "#0d0505", glow: 20, thick: 8, count: 64, vignette: 0.5 },
   ];
   function applyLook(l) {
     $("colA").value = l.a; $("colB").value = l.b; $("bgColor").value = l.bg; $("gradient").checked = true;
     ["glow", "thick", "count", "vignette"].forEach((k) => { if (l[k] != null) $(k).value = l[k]; });
+    $("bgFx").value = l.fx || "none";
     setStyle(l.style);
     state.smoothed = null;
     refreshVals(); saveSettings();
@@ -545,6 +546,40 @@
 
   // Glow: el visualizador se dibuja una vez a 1/4 de resolución (casi gratis) y de ahí sale el glow;
   // después se dibuja nítido a resolución completa directamente sobre la imagen (sin capa intermedia).
+
+  // Efectos de fondo deterministas (dependen solo del tiempo y de los graves)
+  const STARS = (() => { let x = 12345; const r = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296); return Array.from({ length: 150 }, () => ({ x: r(), y: r(), z: r(), ph: r() * 6.28 })); })();
+  function drawBgFx() {
+    const fx = val("bgFx");
+    if (fx === "none") return;
+    const W = canvas.width, H = canvas.height, t = state.curTime || 0;
+    ctx.save();
+    if (fx === "stars") {
+      ctx.fillStyle = col("colB");
+      for (const s of STARS) {
+        const y = (s.y + t * 0.012 * (0.3 + s.z)) % 1;
+        ctx.globalAlpha = Math.min(1, 0.2 + 0.45 * s.z * (0.6 + 0.4 * Math.sin(t * (1 + s.z * 2) + s.ph)) + state.bass * 0.25 * s.z);
+        const r = (0.7 + s.z * 1.9) * K * (1 + state.bass * 0.4);
+        ctx.beginPath(); ctx.arc(s.x * W, y * H, r, 0, 6.2832); ctx.fill();
+      }
+    } else if (fx === "grid") {
+      const hz = H * 0.58, cx = W / 2;
+      ctx.strokeStyle = col("colB");
+      ctx.lineWidth = Math.max(1, 1.6 * K);
+      const rows = 14, mv = (t * 0.5) % 1;
+      for (let k = 0; k < rows; k++) {
+        const p = (k + mv) / rows, y = hz + (H - hz) * p * p;
+        ctx.globalAlpha = 0.08 + 0.4 * p * (0.7 + state.bass * 0.6);
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+      }
+      for (let i = -12; i <= 12; i++) {
+        ctx.globalAlpha = 0.28;
+        ctx.beginPath(); ctx.moveTo(cx + i * W * 0.018, hz); ctx.lineTo(cx + i * W * 0.15, H); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   function drawStyle() {
     switch (state.style) {
       case "bars": drawBars(false); break;
@@ -1034,6 +1069,7 @@
     ensureLayers();
     ctx = mctx;
     drawBackground();
+    drawBgFx();
     if (state.style === "particles") stepParticles();
     else if (state.style === "peaks") stepPeaks();
     const g = num("glow");
