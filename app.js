@@ -68,6 +68,30 @@
   };
   const val = (id) => $(id).value;
   const num = (id) => parseFloat($(id).value);
+  // Color con "ciclo": gira el tono con el tiempo (determinista, también en la exportación)
+  const hueCache = new Map();
+  function hueShift(hex, deg) {
+    const key = hex + "|" + Math.round(deg);
+    let v = hueCache.get(key);
+    if (v) return v;
+    const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    let hh = 0, ss = 0;
+    if (d) {
+      ss = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      hh = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      hh *= 60;
+    }
+    v = `hsl(${((hh + deg) % 360).toFixed(0)} ${(ss * 100).toFixed(0)}% ${(l * 100).toFixed(0)}%)`;
+    if (hueCache.size > 2000) hueCache.clear();
+    hueCache.set(key, v);
+    return v;
+  }
+  function col(id) {
+    const base = $(id).value;
+    const sp = parseFloat($("hueCycle").value) || 0; // grados por segundo
+    return sp > 0 ? hueShift(base, (((state.curTime || 0) * sp) % 360)) : base;
+  }
   let K = 1; // factor de escala respecto a la vista previa (lado corto 720)
 
   function toast(msg, type = "") {
@@ -99,9 +123,9 @@
 
   /* ---------- Ajustes persistentes ---------- */
   const SAVE_IDS = ["colA", "colB", "gradient", "bgColor", "sens", "smooth", "count", "thick", "glow",
-    "vignette", "bgPulse", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
+    "vignette", "bgPulse", "hueCycle", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
-    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine", "vol"];
+    "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine", "vol"];
   const LS_KEY = "mvl-settings-v6";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
@@ -134,6 +158,9 @@
     try {
       const raw = localStorage.getItem(LS_KEY);
       if (raw) applySettings(JSON.parse(raw));
+      else if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+        $("xFps").value = "30"; $("xRes").value = "1080"; // en móvil: valores razonables por defecto
+      }
     } catch (_) { /* ignorar */ }
   }
   function refreshVals() {
@@ -232,6 +259,7 @@
     state.style = s;
     document.querySelectorAll(".style-btn").forEach((x) => x.classList.toggle("active", x.dataset.style === s));
     state.particles = [];
+    state.peaks = null;
   }
   function setRatioUI(r) {
     document.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x.dataset.ratio === r));
@@ -262,6 +290,77 @@
     });
     $("presets").appendChild(b);
   });
+
+
+  /* ---------- Looks completos (estilo + colores + efectos) ---------- */
+  const LOOKS = [
+    { n: "Neón", style: "bars", a: "#8b5cf6", b: "#22d3ee", bg: "#0b0b12", glow: 14, thick: 10, count: 64, vignette: 0.4 },
+    { n: "Synthwave", style: "peaks", a: "#f472b6", b: "#22d3ee", bg: "#12061a", glow: 22, thick: 12, count: 48, vignette: 0.5 },
+    { n: "Fuego", style: "waves", a: "#f97316", b: "#ef4444", bg: "#120806", glow: 18, thick: 8, count: 72, vignette: 0.5 },
+    { n: "Océano", style: "area", a: "#38bdf8", b: "#2dd4bf", bg: "#04121a", glow: 12, thick: 8, count: 80, vignette: 0.35 },
+    { n: "Reactor", style: "radial", a: "#22d3ee", b: "#8b5cf6", bg: "#05060d", glow: 20, thick: 8, count: 56, vignette: 0.45 },
+    { n: "Minimal", style: "mirror", a: "#ffffff", b: "#9ca3af", bg: "#000000", glow: 0, thick: 6, count: 48, vignette: 0 },
+    { n: "Matrix", style: "dots", a: "#22c55e", b: "#a3e635", bg: "#030a05", glow: 16, thick: 7, count: 40, vignette: 0.5 },
+    { n: "Estrellas", style: "particles", a: "#fde68a", b: "#f472b6", bg: "#06060f", glow: 24, thick: 8, count: 64, vignette: 0.55 },
+    { n: "Pulso", style: "ring", a: "#ef4444", b: "#f97316", bg: "#0d0505", glow: 20, thick: 8, count: 64, vignette: 0.5 },
+  ];
+  function applyLook(l) {
+    $("colA").value = l.a; $("colB").value = l.b; $("bgColor").value = l.bg; $("gradient").checked = true;
+    ["glow", "thick", "count", "vignette"].forEach((k) => { if (l[k] != null) $(k).value = l[k]; });
+    setStyle(l.style);
+    state.smoothed = null;
+    refreshVals(); saveSettings();
+  }
+  LOOKS.forEach((l) => {
+    const b = document.createElement("button");
+    b.className = "preset";
+    b.textContent = l.n;
+    b.style.background = `linear-gradient(135deg, ${l.a}, ${l.b})`;
+    b.addEventListener("click", () => applyLook(l));
+    $("looks").appendChild(b);
+  });
+
+  /* ---------- Proyecto: guardar / cargar ajustes ---------- */
+  $("btnSaveProj").addEventListener("click", async () => {
+    const o = { app: "music-visualizer-lab", v: 1, style: state.style, ratio: state.ratio };
+    SAVE_IDS.forEach((id) => { if (/^x|^vol$/.test(id)) return; const el = $(id); o[id] = el.type === "checkbox" ? el.checked : el.value; });
+    await window.MVL.saveBlob(new Blob([JSON.stringify(o, null, 2)], { type: "application/json" }), `${safeName()}.mvl.json`);
+    toast("Ajustes guardados", "ok");
+  });
+  $("projFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    try {
+      const o = JSON.parse(await f.text());
+      if (o.app !== "music-visualizer-lab") throw new Error("no es un archivo de ajustes");
+      applySettings(o); state.smoothed = null; refreshVals(); saveSettings();
+      toast("Ajustes cargados", "ok");
+    } catch (err) { toast("No se pudo cargar: " + err.message, "error"); }
+  });
+
+  /* ---------- Tarjetas plegables ---------- */
+  (function foldCards() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem("mvl-fold") || "{}"); } catch (_) {}
+    const small = window.matchMedia("(max-width: 700px)").matches;
+    document.querySelectorAll(".panel .card").forEach((card) => {
+      const h = card.querySelector(":scope > h2");
+      if (!h) return;
+      const key = h.textContent.trim();
+      h.tabIndex = 0; h.setAttribute("role", "button");
+      const keepOpen = /^(audio|estilo)$/i.test(key);
+      const initial = key in saved ? saved[key] : (small && !keepOpen);
+      card.classList.toggle("collapsed", !!initial);
+      const toggle = () => {
+        card.classList.toggle("collapsed");
+        saved[key] = card.classList.contains("collapsed");
+        try { localStorage.setItem("mvl-fold", JSON.stringify(saved)); } catch (_) {}
+      };
+      h.addEventListener("click", toggle);
+      h.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    });
+  })();
 
   $("bgImage").addEventListener("change", (e) => {
     const f = e.target.files[0];
@@ -414,7 +513,7 @@
 
   /* ---------- Dibujo ---------- */
   function makeFill(x0, y0, x1, y1) {
-    const a = val("colA"), b = val("colB");
+    const a = col("colA"), b = col("colB");
     if (!$("gradient").checked) return a;
     const g = ctx.createLinearGradient(x0, y0, x1, y1);
     g.addColorStop(0, a);
@@ -438,7 +537,7 @@
     const fl = num("flash");
     if (fl > 0 && state.bassFlash > 0.01) {
       ctx.globalAlpha = Math.min(0.35, state.bassFlash * fl * 0.25);
-      ctx.fillStyle = val("colA");
+      ctx.fillStyle = col("colA");
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
@@ -456,6 +555,9 @@
       case "ring": drawRing(); break;
       case "dots": drawDots(); break;
       case "particles": drawParticles(); break;
+      case "peaks": drawPeaks(); break;
+      case "radial": drawRadial(); break;
+      case "waves": drawWaves(); break;
     }
   }
   function drawGlow(g) {
@@ -546,8 +648,8 @@
     ctx.lineTo(pts[0][0], base);
     ctx.closePath();
     const g = ctx.createLinearGradient(0, base - maxH, 0, base);
-    g.addColorStop(0, val("colA"));
-    g.addColorStop(1, $("gradient").checked ? val("colB") : val("colA"));
+    g.addColorStop(0, col("colA"));
+    g.addColorStop(1, $("gradient").checked ? col("colB") : col("colA"));
     ctx.globalAlpha = 0.35;
     ctx.fillStyle = g;
     ctx.fill();
@@ -647,6 +749,86 @@
     }
   }
 
+
+  // Picos que caen despacio sobre las barras
+  function stepPeaks() {
+    const n = state.smoothed.length;
+    if (!state.peaks || state.peaks.length !== n) state.peaks = new Float32Array(n);
+    for (let i = 0; i < n; i++) state.peaks[i] = Math.max(state.smoothed[i], state.peaks[i] - 0.012 * state.dt);
+  }
+  function drawPeaks() {
+    drawBars(false);
+    const W = canvas.width, H = canvas.height;
+    const n = state.smoothed.length;
+    const pad = W * 0.08;
+    const gap = Math.max(2 * K, num("thick") * 0.4 * K);
+    const bw = (W - pad * 2 - gap * (n - 1)) / n;
+    const base = H * 0.78, maxH = H * 0.5;
+    const ch = Math.max(3 * K, bw * 0.28);
+    ctx.fillStyle = col("colB");
+    for (let i = 0; i < n; i++) {
+      const y = base - Math.max(3 * K, state.peaks[i] * maxH) - ch * 1.8;
+      roundRect(pad + i * (bw + gap), y, bw, ch, Math.min(ch / 2, bw / 2));
+    }
+  }
+  // Barras que salen en abanico desde un círculo que gira despacio
+  function drawRadial() {
+    const W = canvas.width, H = canvas.height;
+    const cx = W / 2, cy = H / 2;
+    const n = state.smoothed.length;
+    const R = Math.min(W, H) * (0.17 + state.bass * 0.03);
+    const maxL = Math.min(W, H) * 0.26;
+    const rot = (state.curTime || 0) * 0.12;
+    const bw = Math.max(2 * K, Math.min((2 * Math.PI * R) / (n * 2) * 0.8, num("thick") * 0.8 * K));
+    ctx.fillStyle = makeFill(cx - R - maxL, cy - R - maxL, cx + R + maxL, cy + R + maxL);
+    for (let i = 0; i < n * 2; i++) {
+      const idx = i < n ? i : 2 * n - 1 - i;
+      const v = state.smoothed[idx];
+      const l = 3 * K + v * maxL;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot + (i / (n * 2)) * Math.PI * 2);
+      roundRect(-bw / 2, -R - l, bw, l, Math.min(bw / 2, 4 * K));
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * (0.55 + state.bassFlash * 0.12), 0, Math.PI * 2);
+    ctx.globalAlpha = 0.22 + state.bassFlash * 0.3;
+    ctx.fillStyle = col("colA");
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // Tres ondas rellenas y simétricas, como una montaña de sonido
+  function drawWaves() {
+    const W = canvas.width, H = canvas.height;
+    const n = state.smoothed.length;
+    const pad = W * 0.06, cy = H * 0.5, maxH = H * 0.34;
+    const a = col("colA"), b = $("gradient").checked ? col("colB") : col("colA");
+    const layers = [[1, 0.28, a], [0.7, 0.4, b], [0.42, 0.55, a]];
+    for (const [sc, al, col] of layers) {
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        const v = (state.smoothed[i] * 0.6 + state.smoothed[Math.max(0, i - 1)] * 0.2 + state.smoothed[Math.min(n - 1, i + 1)] * 0.2) * sc;
+        pts.push([pad + (i / (n - 1)) * (W - pad * 2), Math.max(2 * K, v * maxH)]);
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], cy - pts[0][1]);
+      for (let i = 1; i < n - 1; i++) {
+        ctx.quadraticCurveTo(pts[i][0], cy - pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, cy - (pts[i][1] + pts[i + 1][1]) / 2);
+      }
+      ctx.lineTo(pts[n - 1][0], cy - pts[n - 1][1]);
+      for (let i = n - 1; i > 0; i--) {
+        ctx.quadraticCurveTo(pts[i][0], cy + pts[i][1], (pts[i][0] + pts[i - 1][0]) / 2, cy + (pts[i][1] + pts[i - 1][1]) / 2);
+      }
+      ctx.lineTo(pts[0][0], cy + pts[0][1]);
+      ctx.closePath();
+      ctx.globalAlpha = al;
+      ctx.fillStyle = col;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   function stepParticles() {
     const W = canvas.width, H = canvas.height;
     const cx = W / 2, cy = H / 2;
@@ -671,7 +853,7 @@
   function drawParticles() {
     const W = canvas.width, H = canvas.height;
     const cx = W / 2, cy = H / 2;
-    const a = val("colA"), b = val("colB");
+    const a = col("colA"), b = col("colB");
     const grad = $("gradient").checked;
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
@@ -714,7 +896,7 @@
     // aro
     ctx.save();
     ctx.lineWidth = Math.max(2, 3 * K);
-    ctx.strokeStyle = val("colA");
+    ctx.strokeStyle = col("colA");
     ctx.globalAlpha = 0.9;
     if (shape === "circle") { ctx.beginPath(); ctx.arc(cx, cy, size / 2, 0, Math.PI * 2); }
     else if (shape === "round") roundedPath(x, y, size, size, size * 0.14);
@@ -783,6 +965,7 @@
     ctx = mctx;
     drawBackground();
     if (state.style === "particles") stepParticles();
+    else if (state.style === "peaks") stepPeaks();
     const g = num("glow");
     if (g > 0) drawGlow(g);
     ctx = mctx;
@@ -794,9 +977,21 @@
   }
 
   let lastT = performance.now();
+  let frameEma = 16.7, slowFor = 0, previewShort = BASE_SHORT;
   function loop(now) {
     requestAnimationFrame(loop);
-    state.dt = Math.max(0.3, Math.min(3, ((now || performance.now()) - lastT) / (1000 / 60)));
+    const dtMs = (now || performance.now()) - lastT;
+    // Si la vista previa va a menos de ~35 fps de forma sostenida (móviles / equipos lentos), baja su resolución
+    if (!state.exporting && state.hasAudio && !audio.paused && dtMs < 250) {
+      frameEma = frameEma * 0.9 + dtMs * 0.1;
+      slowFor = frameEma > 29 ? slowFor + 1 : 0;
+      if (slowFor > 90 && previewShort > 360) {
+        previewShort = previewShort > 540 ? 540 : 360; slowFor = 0; frameEma = 16.7;
+        setRatio(state.ratio, previewShort);
+        toast(`Vista previa a ${previewShort}p para ir más fluida (la exportación no cambia)`);
+      }
+    }
+    state.dt = Math.max(0.3, Math.min(3, dtMs / (1000 / 60)));
     lastT = now || performance.now();
     if (!state.exporting) {
       state.curTime = audio.currentTime || 0;
@@ -892,7 +1087,22 @@
     const range = val("xRange");
     const full = audio.duration || 0;
     const dur = range === "full" ? full : Math.min(full, parseFloat(range));
-    return { short, fps, w, h, bps, dur };
+    const dm = val("xDup");
+    const half = dm === "half" || (dm === "auto" && fps >= 90);
+    return { short, fps, w, h, bps, dur, half };
+  }
+
+  // Tiempo estimado a partir de la velocidad medida en tus exportaciones anteriores (píxeles·fotograma/s)
+  const speedKey = (p) => `mvl-speed-${useFfmpeg() ? "ff" : "wc"}-${p.half ? "h" : "f"}`;
+  function estimateHtml(p) {
+    try {
+      const sp = parseFloat(localStorage.getItem(speedKey(p)));
+      if (!(sp > 0) || !p.dur) return "";
+      return `<br>Tiempo estimado: <b>~${fmt((p.dur * p.fps * p.w * p.h) / sp)}</b> <span class="dim">(según tus exportaciones anteriores)</span>`;
+    } catch (_) { return ""; }
+  }
+  function rememberSpeed(p, seconds) {
+    try { if (seconds > 1) localStorage.setItem(speedKey(p), String((Math.ceil(p.dur * p.fps) * p.w * p.h) / seconds)); } catch (_) {}
   }
 
   let sumToken = 0;
@@ -904,7 +1114,7 @@
     const size = mb >= 1000 ? (mb / 1000).toFixed(2) + " GB" : Math.round(mb) + " MB";
     $("xSummary").innerHTML =
       `Salida: <b>${p.w}×${p.h}</b> · <b>${p.fps} fps</b> · <b>${(p.bps / 1e6).toFixed(1)} Mbps</b><br>` +
-      `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>`;
+      `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>` + estimateHtml(p);
 
     const warns = [];
     if (desktop && engineMode() === "auto") {
@@ -969,13 +1179,14 @@
     $("xWarn").hidden = warns.length === 0;
     $("xWarn").innerHTML = warns.join("<br>");
   }
-  ["xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine"].forEach((id) => $(id).addEventListener("input", updateSummary));
+  ["xRes", "xFps", "xQuality", "xBitrate", "xRange", "xDup", "xHw", "xEngine"].forEach((id) => $(id).addEventListener("input", updateSummary));
 
   // Presets rápidos de exportación
   const XP = {
     yt1080: { res: "1080", fps: "60" },
     yt4k: { res: "2160", fps: "60" },
     "4k120": { res: "2160", fps: "120" },
+    fast: { res: "720", fps: "30" },
     short: { res: "1080", fps: "30", ratio: "9:16" },
     ig: { res: "1080", fps: "30", ratio: "4:5" },
   };
@@ -1059,7 +1270,7 @@
         for (let i = 0; i < totalSamples; i++) mono[i] += d[i] / song.numberOfChannels;
       }
       setRatio(state.ratio, p.short);
-      state.smoothed = null; state.offline = true; state.dt = 60 / p.fps;
+      state.smoothed = null; state.offline = true; state.dt = (p.half ? 2 : 1) * 60 / p.fps;
       smoothMag.fill(0); state.bassFlash = 0;
 
       const r = await desktop.exportStart({
@@ -1071,17 +1282,23 @@
       const total = Math.ceil(p.dur * p.fps);
       const t0 = performance.now();
       let lastUI = 0, inflight = Promise.resolve({ ok: true });
-      let rollT = t0, rollI = 0, rollFps = 0;
+      let rollT = t0, rollI = 0, rollFps = 0, lastBuf = null;
       for (let i = 0; i < total; i++) {
         if (state.cancelled) break;
         const t = i / p.fps;
-        offlineFrame(mono, sr, t, state.dt);
-        state.curTime = t; state.curDur = p.dur;
-        render();
-        const buf = await grabFrame(p.w, p.h);
+        let buf;
+        if (p.half && (i & 1) && lastBuf) buf = lastBuf; // repite el fotograma anterior sin dibujar ni leer la GPU
+        else {
+          offlineFrame(mono, sr, t, state.dt);
+          state.curTime = t; state.curDur = p.dur;
+          render();
+          buf = await grabFrame(p.w, p.h);
+        }
         const prev = await inflight;
         if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
-        inflight = desktop.exportFrame(buf).then((r) => { if (bufPool.length < 3) bufPool.push(buf); return r; });
+        const keep = p.half;
+        lastBuf = buf;
+        inflight = desktop.exportFrame(buf).then((r) => { if (!keep && bufPool.length < 3) bufPool.push(buf); return r; });
 
         const now = performance.now();
         if (now - lastUI > 150) {
@@ -1103,6 +1320,7 @@
         txt.textContent = "Finalizando archivo…";
         const fin = await desktop.exportFinish();
         if (!fin.ok) throw new Error(fin.error || "FFmpeg terminó con error");
+        rememberSpeed(p, (performance.now() - t0) / 1000);
         toast(`Vídeo guardado en ${outPath}`, "ok");
         desktop.showItem(outPath);
       }
@@ -1225,7 +1443,7 @@
       setRatio(state.ratio, p.short);
       state.smoothed = null;
       state.offline = true;
-      state.dt = 60 / p.fps;
+      state.dt = (p.half ? 2 : 1) * 60 / p.fps;
       smoothMag.fill(0);
       state.bassFlash = 0;
 
@@ -1253,9 +1471,11 @@
         const t = i / p.fps;
         const a0 = performance.now();
         await feedAudio(t + 1);
-        offlineFrame(mono, sr, t, state.dt);
-        state.curTime = t; state.curDur = p.dur;
-        render();
+        if (!(p.half && (i & 1))) { // en modo mitad, los fotogramas impares repiten el anterior
+          offlineFrame(mono, sr, t, state.dt);
+          state.curTime = t; state.curDur = p.dur;
+          render();
+        }
         const a1 = performance.now();
         // add() captura el canvas al instante; así el siguiente fotograma se dibuja mientras éste se codifica
         const prevAdd = pend;
@@ -1293,8 +1513,10 @@
           const blob = new Blob([target.buffer], { type: ext === "mp4" ? "video/mp4" : "video/webm" });
           stage = "guardar el archivo";
           await saveBlob(blob, fileName);
+          rememberSpeed(p, (performance.now() - t0) / 1000);
           toast(isNative ? `Vídeo guardado (${(blob.size / 1e6).toFixed(1)} MB) en Android/data/com.ikerplays.musicvisualizer/files/MusicVisualizer/${fileName}` : `Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
         } else {
+          rememberSpeed(p, (performance.now() - t0) / 1000);
           toast(`Vídeo guardado: ${fileHandle.name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`, "ok");
         }
       }
@@ -1357,6 +1579,30 @@
     _prof: { render, setRatio, ensureLayers },
     saveBlob, isNative,
   };
+
+
+  /* ---------- Versión y aviso de actualización (apps de escritorio y Android) ---------- */
+  const APP_VER = window.MVL_VERSION || "dev";
+  if (APP_VER !== "dev") { $("appVer").hidden = false; $("appVer").textContent = "v" + APP_VER; }
+  async function checkUpdate() {
+    if (APP_VER === "dev" || !(desktop || isNative)) return;
+    try {
+      const r = await fetch("https://api.github.com/repos/IkerPlays/MusicVisualizer/releases/latest", { headers: { Accept: "application/vnd.github+json" } });
+      if (!r.ok) return;
+      const rel = await r.json();
+      const n = (v) => parseInt(String(v).split(".").pop(), 10) || 0;
+      if (n(rel.tag_name) <= n(APP_VER)) return;
+      const asset = (rel.assets || []).find((a) => (isNative ? /\.apk$/i : /Setup\.exe$|\.dmg$|\.AppImage$/i).test(a.name)) || null;
+      $("updateTxt").textContent = `Hay una versión nueva: ${rel.tag_name} (tienes v${APP_VER})`;
+      $("updateLink").href = asset ? asset.browser_download_url : rel.html_url;
+      $("updateBar").hidden = false;
+    } catch (_) {}
+  }
+  $("updateLink").addEventListener("click", (e) => {
+    if (isNative && cap.Plugins && cap.Plugins.Browser) { e.preventDefault(); cap.Plugins.Browser.open({ url: $("updateLink").href }); }
+  });
+  $("updateClose").addEventListener("click", () => { $("updateBar").hidden = true; });
+  setTimeout(checkUpdate, 2500);
 
   /* ---------- Init ---------- */
   setRatio("16:9");

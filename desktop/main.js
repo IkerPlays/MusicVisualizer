@@ -74,13 +74,22 @@ app.on("window-all-closed", async () => {
 /* ---------- IPC: exportación con FFmpeg ---------- */
 ipcMain.handle("mvl:probe", async () => probeEncoders());
 
+// Recuerda la última carpeta donde guardaste un vídeo
+const lastDirFile = () => path.join(app.getPath("userData"), "last-dir.json");
+function lastDir() {
+  try { const d = JSON.parse(fs.readFileSync(lastDirFile(), "utf8")).dir; if (d && fs.existsSync(d)) return d; } catch (_) {}
+  return app.getPath("videos");
+}
+function saveLastDir(dir) { try { fs.writeFileSync(lastDirFile(), JSON.stringify({ dir })); } catch (_) {} }
+
 ipcMain.handle("mvl:pickSave", async (_e, o) => {
   const ext = (o && o.ext) || "mp4";
   const r = await dialog.showSaveDialog(win, {
     title: "Guardar vídeo",
-    defaultPath: path.join(app.getPath("videos"), (o && o.defaultName) || `visualizer.${ext}`),
+    defaultPath: path.join(lastDir(), (o && o.defaultName) || `visualizer.${ext}`),
     filters: [{ name: ext === "mp4" ? "Vídeo MP4" : "Vídeo WebM", extensions: [ext] }],
   });
+  if (!r.canceled && r.filePath) saveLastDir(path.dirname(r.filePath));
   return r.canceled ? null : r.filePath;
 });
 

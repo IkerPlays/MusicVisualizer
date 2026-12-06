@@ -16,10 +16,11 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="update-bar" id="updateBar" hidden><span id="updateTxt"></span><a class="btn btn-primary btn-sm" id="updateLink" href="#" target="_blank" rel="noopener">Descargar</a><button class="x" id="updateClose" aria-label="Cerrar">×</button></div>
   <header class="topbar">
     <div class="brand">
       <span class="brand-logo"><i></i><i></i><i></i><i></i></span>
-      <span class="brand-name">Music Visualizer <b>Lab</b></span>
+      <span class="brand-name">Music Visualizer <b>Lab</b> <small class="ver mono" id="appVer" hidden></small></span>
     </div>
 
     <nav class="tabs" id="tabs">
@@ -61,6 +62,9 @@
           <button class="style-btn" data-style="ring">Anillo</button>
           <button class="style-btn" data-style="dots">Puntos</button>
           <button class="style-btn" data-style="particles">Partículas</button>
+          <button class="style-btn" data-style="peaks">Picos</button>
+          <button class="style-btn" data-style="radial">Radial</button>
+          <button class="style-btn" data-style="waves">Ondas</button>
         </div>
       </section>
 
@@ -75,8 +79,22 @@
       </section>
 
       <section class="card">
+        <h2>Looks completos</h2>
+        <div class="chips" id="looks"></div>
+      </section>
+
+      <section class="card">
         <h2>Temas de color</h2>
         <div class="chips" id="presets"></div>
+      </section>
+
+      <section class="card">
+        <h2>Proyecto</h2>
+        <div class="grid2">
+          <button class="btn btn-ghost btn-sm" id="btnSaveProj">Guardar ajustes</button>
+          <label class="btn btn-ghost btn-sm">Cargar ajustes<input type="file" id="projFile" accept=".json,application/json" hidden /></label>
+        </div>
+        <p class="note mt8">Guarda estilo, colores y textos en un archivo .json para reutilizarlos o compartirlos.</p>
       </section>
 
       <section class="card hint-card">
@@ -145,6 +163,7 @@
         <div class="row"><label>Brillo (glow)</label><span class="rng"><input type="range" id="glow" min="0" max="40" step="1" value="14" /><span class="val" data-for="glow"></span></span></div>
         <div class="row"><label>Viñeta</label><span class="rng"><input type="range" id="vignette" min="0" max="1" step="0.05" value="0.4" /><span class="val" data-for="vignette"></span></span></div>
         <div class="row"><label>Pulso del fondo</label><span class="rng"><input type="range" id="bgPulse" min="0" max="1" step="0.05" value="0.4" /><span class="val" data-for="bgPulse"></span></span></div>
+        <div class="row"><label>Ciclo de color</label><span class="rng"><input type="range" id="hueCycle" min="0" max="60" step="1" value="0" /><span class="val" data-for="hueCycle"></span></span></div>
         <div class="row"><label>Flash en graves</label><span class="rng"><input type="range" id="flash" min="0" max="1" step="0.05" value="0.2" /><span class="val" data-for="flash"></span></span></div>
       </section>
 
@@ -430,6 +449,7 @@ npm run dist       # generar instalador para tu sistema</pre>
 
       <div class="modal-body" id="exportBody">
         <div class="presets-row" id="xPresets">
+          <button type="button" class="pill" data-p="fast">Rápido 720p30</button>
           <button type="button" class="pill" data-p="yt1080">YouTube 1080p60</button>
           <button type="button" class="pill" data-p="yt4k">YouTube 4K60</button>
           <button type="button" class="pill" data-p="4k120">4K 120 fps</button>
@@ -487,6 +507,14 @@ npm run dist       # generar instalador para tu sistema</pre>
             </select>
           </div>
           <div class="field">
+            <label for="xDup">Fotogramas únicos</label>
+            <select id="xDup" class="select w100">
+              <option value="auto" selected>Automático (mitad a 90 fps o más)</option>
+              <option value="all">Todos (máxima suavidad)</option>
+              <option value="half">La mitad (duplica y exporta ~2× más rápido)</option>
+            </select>
+          </div>
+          <div class="field">
             <label for="xHw">Aceleración</label>
             <select id="xHw" class="select w100">
               <option value="no-preference">Automática</option>
@@ -523,6 +551,7 @@ npm run dist       # generar instalador para tu sistema</pre>
 
   <div class="toasts" id="toasts" aria-live="polite"></div>
 
+  <script src="version.js"></script>
   <script src="app.js"></script>
   <script src="studio.js"></script>
   <script src="download.js"></script>

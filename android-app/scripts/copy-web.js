@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const root = path.join(__dirname, "..", "..");
 const out = path.join(__dirname, "..", "www");
-const FILES = ["index.html", "styles.css", "app.js", "studio.js", "download.js", "manifest.webmanifest"];
+const FILES = ["index.html", "styles.css", "app.js", "studio.js", "download.js", "version.js", "manifest.webmanifest"];
 const DIRS = ["icons", "vendor"];
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });

@@ -531,3 +531,13 @@ body.is-android { padding-top: env(safe-area-inset-top); padding-bottom: env(saf
 @media (max-width: 700px) {
   #exportDlg[open] { max-height: 100vh; max-height: 100dvh; height: 100dvh; }
 }
+
+/* Tarjetas plegables */
+.card > h2 { cursor: pointer; user-select: none; display: flex; justify-content: space-between; align-items: center; }
+.card > h2::after { content: "▾"; font-size: 12px; opacity: .6; transition: transform .15s; }
+.card.collapsed > h2::after { transform: rotate(-90deg); }
+.card.collapsed > h2 { margin-bottom: 0; }
+.card.collapsed > *:not(h2) { display: none !important; }
+.ver { font-size: 10px; color: var(--text-dim); font-weight: 500; margin-left: 4px; }
+.update-bar { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 14px; background: linear-gradient(90deg, rgba(139,92,246,.35), rgba(34,211,238,.25)); border-bottom: 1px solid var(--border); font-size: 13px; }
+.update-bar .x { background: transparent; border: 0; color: var(--text); font-size: 20px; cursor: pointer; }
