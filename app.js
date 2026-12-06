@@ -396,7 +396,7 @@
   $("btnSnap").addEventListener("click", () => {
     canvas.toBlob((b) => {
       if (!b) return;
-      window.MVL.saveBlob(b, `${safeName()}.png`);
+      window.MVL.saveBlob(b, `${safeName()}.png`).then((r) => { if (isNative && r.where) toast(`Guardado en ${r.where}`, "ok"); });
     }, "image/png");
   });
 
@@ -1003,28 +1003,45 @@
   /* ---------- Guardado de archivos (web, Android) y pantalla activa ---------- */
   const cap = window.Capacitor;
   const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+  const nativePlugin = (n) => (cap && ((cap.Plugins && cap.Plugins[n]) || (cap.registerPlugin ? cap.registerPlugin(n) : null))) || null;
+  const MIMES = { mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", m4a: "audio/mp4", opus: "audio/ogg", ogg: "audio/ogg", flac: "audio/flac", wav: "audio/wav", png: "image/png", json: "application/json" };
+  // Guarda un archivo. En Android va a carpetas públicas (Películas, Música, Imágenes, Descargas / MusicVisualizer).
   async function saveBlob(blob, name) {
-    if (isNative && cap.Plugins && cap.Plugins.Filesystem) {
-      const FS = cap.Plugins.Filesystem;
-      const path = `MusicVisualizer/${name}`;
-      const CH = 3 * 1024 * 1024; // múltiplo de 3 -> base64 sin relleno entre trozos
+    if (isNative) {
       const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
-      let uri = null, lastErr = null;
-      for (const directory of ["EXTERNAL", "DATA"]) { // si una carpeta falla se prueba la siguiente
+      const CH = 3 * 1024 * 1024; // múltiplo de 3 -> base64 sin relleno entre trozos
+      const MS = nativePlugin("MediaSaver");
+      if (MS) {
         try {
-          try { await FS.deleteFile({ path, directory }); } catch (_) {}
-          for (let off = 0; off < blob.size; off += CH) {
-            const data = b64(await blob.slice(off, off + CH).arrayBuffer());
-            if (off === 0) await FS.writeFile({ path, data, directory, recursive: true });
-            else await FS.appendFile({ path, data, directory });
-          }
-          uri = (await FS.getUri({ path, directory })).uri;
-          break;
-        } catch (e) { lastErr = e; }
+          const ext = (name.split(".").pop() || "").toLowerCase();
+          const { id, where } = await MS.begin({ name, mime: blob.type || MIMES[ext] || "application/octet-stream" });
+          for (let off = 0; off < blob.size; off += CH) await MS.append({ id, data: b64(await blob.slice(off, off + CH).arrayBuffer()) });
+          const { uri } = await MS.finish({ id });
+          return { where, uri };
+        } catch (e) { /* Android antiguo o sin permiso: se usa la carpeta de la app */ }
       }
-      if (!uri) throw lastErr || new Error("no se pudo escribir el archivo");
-      if (cap.Plugins.Share) { try { await cap.Plugins.Share.share({ title: name, url: uri, dialogTitle: "Guardar o compartir" }); } catch (_) {} }
-      return uri;
+      const FS = nativePlugin("Filesystem");
+      if (FS) {
+        const path = `MusicVisualizer/${name}`;
+        let uri = null, lastErr = null;
+        for (const directory of ["EXTERNAL", "DATA"]) {
+          try {
+            try { await FS.deleteFile({ path, directory }); } catch (_) {}
+            for (let off = 0; off < blob.size; off += CH) {
+              const data = b64(await blob.slice(off, off + CH).arrayBuffer());
+              if (off === 0) await FS.writeFile({ path, data, directory, recursive: true });
+              else await FS.appendFile({ path, data, directory });
+            }
+            uri = (await FS.getUri({ path, directory })).uri;
+            break;
+          } catch (e) { lastErr = e; }
+        }
+        if (!uri) throw lastErr || new Error("no se pudo escribir el archivo");
+        const SH = nativePlugin("Share");
+        if (SH) { try { await SH.share({ title: name, url: uri, dialogTitle: "Guardar o compartir" }); } catch (_) {} }
+        return { where: `Android/data/com.ikerplays.musicvisualizer/files/${path}`, uri };
+      }
+      throw new Error("el guardado nativo no está disponible");
     }
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1033,7 +1050,7 @@
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    return name;
+    return { where: name };
   }
   function showExportError(err) {
     // El diálogo se queda abierto con el error visible (en el móvil un aviso que desaparece no se llega a leer)
@@ -1512,9 +1529,9 @@
         if (!fileHandle) {
           const blob = new Blob([target.buffer], { type: ext === "mp4" ? "video/mp4" : "video/webm" });
           stage = "guardar el archivo";
-          await saveBlob(blob, fileName);
+          const saved = await saveBlob(blob, fileName);
           rememberSpeed(p, (performance.now() - t0) / 1000);
-          toast(isNative ? `Vídeo guardado (${(blob.size / 1e6).toFixed(1)} MB) en Android/data/com.ikerplays.musicvisualizer/files/MusicVisualizer/${fileName}` : `Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
+          toast(isNative ? `Vídeo guardado (${(blob.size / 1e6).toFixed(1)} MB) en ${saved.where}` : `Vídeo exportado (${(blob.size / 1e6).toFixed(1)} MB) en ${((performance.now() - t0) / 1000).toFixed(1)} s`, "ok");
         } else {
           rememberSpeed(p, (performance.now() - t0) / 1000);
           toast(`Vídeo guardado: ${fileHandle.name} (${((performance.now() - t0) / 1000).toFixed(1)} s)`, "ok");
@@ -1603,6 +1620,20 @@
   });
   $("updateClose").addEventListener("click", () => { $("updateBar").hidden = true; });
   setTimeout(checkUpdate, 2500);
+
+
+  // Botón "atrás" de Android: cierra el diálogo, vuelve al visualizador o minimiza la app
+  if (isNative) {
+    const AppP = nativePlugin("App");
+    if (AppP && AppP.addListener) {
+      AppP.addListener("backButton", () => {
+        if ($("exportDlg").open) { closeOrCancel(); return; }
+        const active = document.querySelector(".view:not([hidden])");
+        if (active && active.id !== "view-visualizer") { showView("visualizer"); return; }
+        if (AppP.minimizeApp) AppP.minimizeApp();
+      });
+    }
+  }
 
   /* ---------- Init ---------- */
   setRatio("16:9");

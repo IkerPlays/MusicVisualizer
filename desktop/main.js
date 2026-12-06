@@ -25,9 +25,16 @@ app.commandLine.appendSwitch("enable-features", "VaapiVideoEncoder,PlatformHEVCE
 let win = null;
 let exporter = null;
 
+// Recuerda tamaño y posición de la ventana, y evita abrir dos instancias
+const stateFile = () => path.join(app.getPath("userData"), "window-state.json");
+function loadWinState() { try { return JSON.parse(fs.readFileSync(stateFile(), "utf8")); } catch (_) { return {}; } }
+if (!app.requestSingleInstanceLock()) { app.quit(); }
+else app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
 function createWindow() {
+  const ws = loadWinState();
   win = new BrowserWindow({
-    width: 1480, height: 920, minWidth: 980, minHeight: 640,
+    width: ws.width || 1480, height: ws.height || 920, x: ws.x, y: ws.y, minWidth: 980, minHeight: 640,
     backgroundColor: "#0a0a10",
     title: "Music Visualizer Lab",
     icon: path.join(__dirname, "build", "icon.png"),
@@ -40,6 +47,13 @@ function createWindow() {
       autoplayPolicy: "no-user-gesture-required",
       backgroundThrottling: false, // no frenar el render al minimizar durante una exportación
     },
+  });
+  if (ws.max) win.maximize();
+  win.on("close", () => {
+    try {
+      const b = win.getNormalBounds();
+      fs.writeFileSync(stateFile(), JSON.stringify({ ...b, max: win.isMaximized() }));
+    } catch (_) {}
   });
   win.loadURL("mvl://app/index.html");
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });

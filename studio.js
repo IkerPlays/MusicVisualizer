@@ -507,7 +507,11 @@
     return new Blob([target.buffer], { type: f.mime });
   }
 
-  function download(blob, name) { return window.MVL.saveBlob(blob, name); }
+  async function download(blob, name) {
+    const r = await window.MVL.saveBlob(blob, name);
+    if (window.MVL.isNative && r && r.where) window.MVL.toast(`Guardado en ${r.where}`, "ok");
+    return r;
+  }
 
   const setProg = (v) => { $("oProgWrap").hidden = v == null; $("oProg").style.width = ((v || 0) * 100).toFixed(0) + "%"; };
   let busy = false;
