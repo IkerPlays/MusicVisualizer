@@ -490,7 +490,8 @@ npm run dist       # generar instalador para tu sistema</pre>
           <div class="field" id="fEngine" hidden>
             <label for="xEngine">Motor (escritorio)</label>
             <select id="xEngine" class="select w100">
-              <option value="ffmpeg">FFmpeg nativo (recomendado)</option>
+              <option value="auto">Automático (GPU si puede)</option>
+              <option value="ffmpeg">FFmpeg nativo</option>
               <option value="webcodecs">WebCodecs (Chromium)</option>
             </select>
           </div>

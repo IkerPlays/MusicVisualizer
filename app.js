@@ -102,7 +102,7 @@
     "vignette", "bgPulse", "flash", "bgDim", "title", "artist", "font", "textPos", "textSize", "textColor",
     "coverShape", "coverPos", "coverSize", "coverPulse", "progShow", "progPos", "progThick", "progTime",
     "xRes", "xFps", "xQuality", "xBitrate", "xRange", "xHw", "xEngine", "vol"];
-  const LS_KEY = "mvl-settings-v4";
+  const LS_KEY = "mvl-settings-v5";
   const DEFAULTS = {};
   SAVE_IDS.forEach((id) => {
     const el = $(id);
@@ -848,6 +848,10 @@
       `Duración: <b>${fmt(p.dur)}</b> · Tamaño aprox.: <b>${p.dur ? size : "—"}</b>`;
 
     const warns = [];
+    if (desktop && engineMode() === "auto") {
+      state.autoHw = await hwCodecs(p);
+      if (token !== sumToken) return;
+    }
     if (useFfmpeg()) {
       let probe = null;
       try { probe = await getFfmpegEncoders(); } catch (_) {}
@@ -867,7 +871,12 @@
       $("xStart").disabled = !sel.options.length;
       if (!probe) warns.push("No se pudo iniciar FFmpeg en esta instalación. Cambia el motor a WebCodecs.");
       else if (!sel.options.length) warns.push("FFmpeg no tiene encoders de vídeo disponibles.");
-      else warns.push(`FFmpeg ${probe.version}: ${p.w}×${p.h} a ${p.fps} fps. Con aceleración GPU suele ir rápido; con CPU (x264/x265) 4K a 120 fps puede tardar.`);
+      else {
+        const gpu = ids.some((k) => probe.encoders[k][0].hw);
+        warns.push(`FFmpeg ${probe.version}: ${p.w}×${p.h} a ${p.fps} fps. ` + (gpu
+          ? "FFmpeg tiene que leer cada fotograma de la GPU a la CPU: 4K a 120 fps irá lento en portátiles. Prueba 4K a 60 fps o 1440p."
+          : "Sin GPU, 4K a 120 fps con CPU tardará mucho."));
+      }
     } else if (!hasWebCodecs()) {
       warns.push("Tu navegador no soporta WebCodecs. Usa Chrome, Edge o Safari actualizados.");
       $("xCodec").innerHTML = "";
@@ -878,7 +887,7 @@
         const m = await loadMB();
         const checks = await Promise.all(CODECS.map((c) =>
           m.canEncodeVideo(c.key, { width: p.w, height: p.h, bitrate: p.bps, frameRate: p.fps }).catch(() => false)));
-        enc = CODECS.filter((_, i) => checks[i]);
+        enc = CODECS.filter((_, i) => checks[i] && (!hwForced() || state.autoHw.has(_.id)));
       } catch (err) {
         warns.push("No se pudo cargar el codificador. Abre la app desde Netlify o un servidor local (no con doble clic en el archivo).");
       }
@@ -917,19 +926,36 @@
   });
 
   /* ---------- Motor FFmpeg nativo (solo app de escritorio) ---------- */
-  const useFfmpeg = () => !!desktop && val("xEngine") === "ffmpeg";
+  // Motor "auto": si la GPU codifica por WebCodecs (sin leer píxeles a la CPU) se usa eso; si no, FFmpeg nativo.
+  const WC_STR = { h264: "avc1.640034", hevc: "hvc1.1.6.L153.B0", av1: "av01.0.12M.08", vp9: "vp09.00.51.08", vp8: "vp8" };
+  async function hwCodecs(p) {
+    const ok = new Set();
+    if (typeof VideoEncoder === "undefined") return ok;
+    await Promise.all(Object.keys(WC_STR).map(async (id) => {
+      try {
+        const r = await VideoEncoder.isConfigSupported({ codec: WC_STR[id], width: p.w, height: p.h, framerate: p.fps, bitrate: p.bps, hardwareAcceleration: "prefer-hardware" });
+        if (r.supported) ok.add(id);
+      } catch (_) {}
+    }));
+    return ok;
+  }
+  const engineMode = () => (desktop ? val("xEngine") : "webcodecs");
+  const useFfmpeg = () => !!desktop && (engineMode() === "ffmpeg" || (engineMode() === "auto" && !(state.autoHw && state.autoHw.size)));
+  const hwForced = () => !!desktop && engineMode() === "auto" && !useFfmpeg();
   async function getFfmpegEncoders() {
     if (!state.ffProbe) state.ffProbe = await desktop.probeEncoders();
     state.ffEnc = state.ffProbe.encoders;
     return state.ffProbe;
   }
 
+  const bufPool = [];
   async function grabFrame(w, h) {
     // Lee los píxeles del canvas en RGBA. VideoFrame evita el viaje lento de getImageData.
     if (typeof VideoFrame !== "undefined") {
       const vf = new VideoFrame(canvas, { timestamp: 0 });
       try {
-        const buf = new Uint8Array(w * h * 4);
+        const buf = bufPool.pop() || new Uint8Array(w * h * 4);
+        if (buf.length !== w * h * 4) return new Uint8Array(w * h * 4);
         await vf.copyTo(buf, { format: "RGBA" });
         return buf;
       } catch (_) { /* navegador sin conversión: caemos a getImageData */ }
@@ -980,6 +1006,7 @@
       const total = Math.ceil(p.dur * p.fps);
       const t0 = performance.now();
       let lastUI = 0, inflight = Promise.resolve({ ok: true });
+      let rollT = t0, rollI = 0, rollFps = 0;
       for (let i = 0; i < total; i++) {
         if (state.cancelled) break;
         const t = i / p.fps;
@@ -989,15 +1016,18 @@
         const buf = await grabFrame(p.w, p.h);
         const prev = await inflight;
         if (!prev.ok) throw new Error(prev.error || "Error escribiendo en FFmpeg");
-        inflight = desktop.exportFrame(buf);
+        inflight = desktop.exportFrame(buf).then((r) => { if (bufPool.length < 3) bufPool.push(buf); return r; });
 
         const now = performance.now();
         if (now - lastUI > 150) {
           lastUI = now;
           const el = (now - t0) / 1000, done = (i + 1) / total;
-          const eta = el / Math.max(done, 0.001) - el;
+          const dtR = (now - rollT) / 1000;
+          if (dtR >= 1) { rollFps = (i + 1 - rollI) / dtR; rollT = now; rollI = i + 1; }
+          const cur = rollFps || (i + 1) / Math.max(el, 0.001);
+          const eta = (total - i - 1) / Math.max(cur, 0.01);
           bar.style.width = (done * 100).toFixed(1) + "%";
-          txt.textContent = `FFmpeg ${enc.name} · ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${total} · ${((i + 1) / Math.max(el, 0.001)).toFixed(0)} fps · ×${(t / Math.max(el, 0.001)).toFixed(1)} tiempo real · quedan ~${fmt(eta)}`;
+          txt.textContent = `FFmpeg ${enc.name} · ${(done * 100).toFixed(0)}% · fotograma ${i + 1}/${total} · ${cur.toFixed(1)} fps · ×${(cur / p.fps).toFixed(2)} tiempo real · quedan ~${fmt(eta)}`;
           await yieldUI();
         }
       }
@@ -1112,7 +1142,7 @@
       const format = ext === "mp4" ? new m.Mp4OutputFormat() : new m.WebMOutputFormat();
       output = new m.Output({ format, target });
 
-      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, hardwareAcceleration: val("xHw") });
+      const video = new m.CanvasSource(canvas, { codec: codec.key, bitrate: p.bps, keyFrameInterval: 2, hardwareAcceleration: hwForced() ? "prefer-hardware" : val("xHw") });
       output.addVideoTrack(video, { frameRate: p.fps });
 
       const audioCodec = await m.getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), { numberOfChannels: nCh, sampleRate: sr });

@@ -84,7 +84,7 @@ class Exporter {
       fs.writeFileSync(this.audioPath, Buffer.from(o.audio.buffer ? o.audio.buffer : o.audio, o.audio.byteOffset || 0, o.audio.byteLength));
       args.push("-i", this.audioPath, "-map", "0:v:0", "-map", "1:a:0?");
     }
-    args.push(...encoderArgs(o.encoder, o.bitrate, o.fps, container), "-pix_fmt", "yuv420p");
+    args.push("-sws_flags", "fast_bilinear", ...encoderArgs(o.encoder, o.bitrate, o.fps, container), "-pix_fmt", "yuv420p");
     if (this.audioPath) args.push(...(container === "webm" ? ["-c:a", "libopus", "-b:a", "160k"] : ["-c:a", "aac", "-b:a", "192k"]));
     if (container === "mp4") args.push("-movflags", "+faststart");
     args.push("-t", String(o.dur), o.path);

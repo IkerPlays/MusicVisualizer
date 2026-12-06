@@ -16,6 +16,12 @@ const MIME = {
   ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2",
 };
 
+// Portátiles con dos GPU: usa la dedicada y evita la lista negra de GPU para tener codificación por hardware.
+app.commandLine.appendSwitch("force_high_performance_gpu");
+app.commandLine.appendSwitch("ignore-gpu-blocklist");
+app.commandLine.appendSwitch("enable-gpu-rasterization");
+app.commandLine.appendSwitch("enable-features", "VaapiVideoEncoder,PlatformHEVCEncoderSupport");
+
 let win = null;
 let exporter = null;
 
