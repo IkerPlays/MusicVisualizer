@@ -306,6 +306,14 @@
             <button class="btn btn-ghost btn-sm" id="sTrimReset">Todo el audio</button>
             <span class="mono time" id="sOutDur">Salida: 0:00</span>
           </div>
+          <div class="trim-row" style="margin-top:10px">
+            <button class="btn btn-sm" id="sSplit" title="Divide la canción en la posición del cabezal (atajo: S)">✂ Dividir aquí</button>
+            <button class="btn btn-ghost btn-sm" id="sSplitN" title="Divide en partes iguales">Dividir en partes iguales…</button>
+            <button class="btn btn-ghost btn-sm" id="sSegReset">Quitar divisiones</button>
+            <button class="btn btn-ghost btn-sm" id="sExportParts" title="Convierte cada parte conservada en un archivo aparte">Exportar cada parte por separado</button>
+          </div>
+          <div class="dim" style="font-size:12px;margin:6px 0 2px">Pulsa ▶, párate donde quieras cortar y usa «Dividir aquí». Luego elimina las partes que no quieras: el resto se une sin cortes bruscos.</div>
+          <div id="sSegs" style="display:grid;gap:6px;margin-top:8px"></div>
         </section>
 
         <section class="card">

@@ -92,6 +92,7 @@
       }
     }
     it.end = it.duration;
+    it.segs = [{ a: 0, b: it.duration, keep: true }];
     it.rate = nearestRate(it.format, it.info && it.info.sampleRate);
     it.channels = it.info && it.info.channels === 1 ? 1 : 2;
   }
@@ -176,6 +177,7 @@
     $("oFadeIn").value = it.fadeIn; $("oFadeOut").value = it.fadeOut;
     $("sStart").value = it.start.toFixed(2);
     $("sEnd").value = it.end.toFixed(2);
+    renderSegs();
     syncOutUI();
   }
 
@@ -203,7 +205,7 @@
     $("oGainVal").textContent = (+it.gain > 0 ? "+" : "") + it.gain + " dB";
     $("oFadeInVal").textContent = (+it.fadeIn).toFixed(1) + " s";
     $("oFadeOutVal").textContent = (+it.fadeOut).toFixed(1) + " s";
-    const od = Math.max(0, it.end - it.start);
+    const od = keptIntervals(it).reduce((n, v) => n + (v[1] - v[0]), 0);
     $("sOutDur").textContent = "Salida: " + fmt(od);
     let note = "";
     if (it.format === "mp3" && it.rate < 32000 && it.bitrate > 160) note = "MP3 a menos de 32 kHz admite como máximo 160 kbps; se ajustará automáticamente.";
@@ -308,6 +310,7 @@
     try {
       it.buf = await getCtx().decodeAudioData((await it.file.arrayBuffer()).slice(0));
       if (!it.duration) { it.duration = it.buf.duration; it.end = it.end || it.duration; }
+      if (!it.segs) it.segs = [{ a: 0, b: it.duration, keep: true }];
       computePeaks(it);
     } catch (err) {
       toast("No se pudo decodificar " + it.file.name, "error");
@@ -355,6 +358,14 @@
       c.fillStyle = x >= xs && x <= xe ? "#8b5cf6" : "#3a3a55";
       c.fillRect(x, mid - h, 1, h * 2);
     }
+    // partes eliminadas (rojo) y divisiones (amarillo)
+    if (cur.segs) {
+      for (const g of cur.segs) {
+        if (!g.keep) { c.fillStyle = "rgba(239,68,68,.28)"; c.fillRect((g.a / dur) * W, 0, ((g.b - g.a) / dur) * W, H); }
+      }
+      c.fillStyle = "#fbbf24";
+      for (let i = 1; i < cur.segs.length; i++) c.fillRect((cur.segs[i].a / dur) * W - 1, 0, 2, H);
+    }
     // fundidos (visual)
     c.fillStyle = "rgba(34,211,238,.18)";
     const fi = (cur.fadeIn / dur) * W, fo = (cur.fadeOut / dur) * W;
@@ -389,6 +400,75 @@
   });
   wave.addEventListener("pointerup", () => { drag = null; });
 
+
+  /* ---------- Dividir y recortar partes ---------- */
+  // it.segs: partes contiguas que cubren todo el audio, cada una con keep (se conserva) o no (se elimina).
+  // El recorte Inicio/Fin se aplica además por encima.
+  function keptIntervals(it) {
+    if (!it.segs) return it.duration ? [[clamp(it.start, 0, it.duration), clamp(it.end || it.duration, 0, it.duration)]] : [];
+    const out = [];
+    for (const g of it.segs) {
+      if (!g.keep) continue;
+      const a = Math.max(g.a, it.start), b = Math.min(g.b, it.end || it.duration);
+      if (b - a > 0.01) out.push([a, b]);
+    }
+    return out;
+  }
+  const segLabel = (g) => `${fmt(g.a)} → ${fmt(g.b)} (${(g.b - g.a).toFixed(1)} s)`;
+  function splitAt(t) {
+    if (!cur || !cur.segs) return;
+    if (t < cur.start + 0.1 || t > cur.end - 0.1) { toast("Pon el cabezal dentro de la zona seleccionada para dividir.", "error"); return; }
+    const i = cur.segs.findIndex((g) => t > g.a && t < g.b);
+    if (i < 0 || t - cur.segs[i].a < 0.1 || cur.segs[i].b - t < 0.1) { toast("Ya hay una división muy cerca de ahí.", "error"); return; }
+    const g = cur.segs[i];
+    cur.segs.splice(i, 1, { a: g.a, b: t, keep: g.keep }, { a: t, b: g.b, keep: g.keep });
+    renderSegs(); syncOutUI(); drawWave();
+  }
+  function renderSegs() {
+    const box = $("sSegs");
+    box.innerHTML = "";
+    if (!cur || !cur.segs || cur.segs.length < 2) { $("sExportParts").disabled = true; return; }
+    $("sExportParts").disabled = false;
+    cur.segs.forEach((g, i) => {
+      const row = document.createElement("div");
+      row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;border:1px solid var(--border);border-radius:8px;" + (g.keep ? "" : "opacity:.55;");
+      const lab = document.createElement("span");
+      lab.className = "mono"; lab.style.flex = "1"; lab.style.minWidth = "180px";
+      lab.textContent = `Parte ${i + 1} · ${segLabel(g)}${g.keep ? "" : " · ELIMINADA"}`;
+      const mk = (txt, fn, title) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn btn-ghost btn-sm"; b.textContent = txt; if (title) b.title = title; b.addEventListener("click", fn); return b; };
+      row.appendChild(lab);
+      row.appendChild(mk("▶", () => { stopPlay(); seekTo(Math.max(g.a, 0)); $("sPlay").click(); }, "Escuchar desde aquí"));
+      row.appendChild(mk(g.keep ? "🗑 Eliminar" : "↩ Restaurar", () => { g.keep = !g.keep; renderSegs(); syncOutUI(); drawWave(); }));
+      if (i < cur.segs.length - 1) row.appendChild(mk("⇄ Unir con la siguiente", () => {
+        const n = cur.segs[i + 1];
+        cur.segs.splice(i, 2, { a: g.a, b: n.b, keep: g.keep || n.keep });
+        renderSegs(); syncOutUI(); drawWave();
+      }));
+      box.appendChild(row);
+    });
+  }
+  $("sSplit").addEventListener("click", () => splitAt(playPos));
+  $("sSegReset").addEventListener("click", () => { if (!cur) return; cur.segs = [{ a: 0, b: cur.duration, keep: true }]; renderSegs(); syncOutUI(); drawWave(); });
+  $("sSplitN").addEventListener("click", () => {
+    if (!cur) return;
+    const n = parseInt(window.prompt("¿En cuántas partes iguales quieres dividir la zona seleccionada? (2–50)", "4"), 10);
+    if (!(n >= 2 && n <= 50)) return;
+    const len = (cur.end - cur.start) / n;
+    const pts = [0];
+    if (cur.start > 0.01) pts.push(cur.start);
+    for (let k = 1; k < n; k++) pts.push(cur.start + len * k);
+    if (cur.end < cur.duration - 0.01) pts.push(cur.end);
+    pts.push(cur.duration);
+    cur.segs = pts.slice(0, -1).map((x, i) => ({ a: x, b: pts[i + 1], keep: true }));
+    renderSegs(); syncOutUI(); drawWave();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (!cur || !(e.key === "s" || e.key === "S") || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+    if ($("view-studio") && $("view-studio").hidden) return;
+    splitAt(playPos);
+  });
+
   /* ---------- Reproducción de vista previa ---------- */
   const pa = new Audio();
   let paUrl = null, raf = 0;
@@ -399,6 +479,15 @@
     playPos = it.start;
     updateTime();
   }
+  // En la vista previa se salta lo eliminado, para oír exactamente lo que saldrá
+  function skipRemoved() {
+    if (!cur || !cur.segs) return;
+    const t = pa.currentTime, g = cur.segs.find((x) => t >= x.a && t < x.b);
+    if (g && !g.keep) {
+      const next = cur.segs.find((x) => x.a >= g.b - 1e-6 && x.keep);
+      pa.currentTime = next ? next.a : cur.end;
+    }
+  }
   function seekTo(t) { playPos = t; if (cur) pa.currentTime = t; updateTime(); drawWave(); }
   function stopPlay() { pa.pause(); cancelAnimationFrame(raf); $("sPlay").textContent = "▶ Escuchar"; }
   function updateTime() { $("sTime").textContent = `${fmt(playPos)} / ${fmt(cur ? cur.duration : 0)}`; }
@@ -406,9 +495,11 @@
     if (!cur) return;
     if (!pa.paused) { stopPlay(); return; }
     if (pa.currentTime < cur.start || pa.currentTime >= cur.end - 0.05) pa.currentTime = cur.start;
+    skipRemoved();
     pa.play();
     $("sPlay").textContent = "❚❚ Pausa";
     const tick = () => {
+      skipRemoved();
       playPos = pa.currentTime;
       if (playPos >= cur.end) { stopPlay(); pa.currentTime = cur.start; playPos = cur.start; }
       updateTime(); drawWave();
@@ -419,17 +510,28 @@
   document.addEventListener("mvl:view", (e) => { if (e.detail !== "studio") stopPlay(); });
 
   /* ---------- Procesado y codificación ---------- */
-  async function process(it) {
+  async function process(it, ivs) {
     const buf = await ensureBuf(it);
     if (!buf) throw new Error("No se pudo decodificar el audio");
-    const s = clamp(it.start, 0, buf.duration), e = clamp(it.end || buf.duration, s + 0.01, buf.duration);
-    const outDur = e - s;
+    ivs = (ivs || keptIntervals(it)).map(([a, b]) => [clamp(a, 0, buf.duration), clamp(b, 0, buf.duration)]).filter(([a, b]) => b - a > 0.005);
+    if (!ivs.length) throw new Error("No queda nada de audio: restaura alguna parte.");
+    const outDur = ivs.reduce((n, v) => n + (v[1] - v[0]), 0);
     const len = Math.max(1, Math.round(outDur * it.rate));
     const off = new OfflineAudioContext(it.channels, len, it.rate);
-    const src = off.createBufferSource();
-    src.buffer = buf;
-    src.connect(off.destination);
-    src.start(0, s, outDur);
+    const RAMP = 0.004; // 4 ms en cada unión para que no haya clics
+    let when = 0;
+    ivs.forEach(([a, b], k) => {
+      const d = b - a;
+      const src = off.createBufferSource();
+      src.buffer = buf;
+      const g = off.createGain();
+      src.connect(g); g.connect(off.destination);
+      const r = Math.min(RAMP, d / 3);
+      if (k > 0) { g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(1, when + r); } else g.gain.setValueAtTime(1, when);
+      if (k < ivs.length - 1) { g.gain.setValueAtTime(1, when + d - r); g.gain.linearRampToValueAtTime(0, when + d); }
+      src.start(when, a, d);
+      when += d;
+    });
     const out = await off.startRendering();
 
     let lin = Math.pow(10, it.gain / 20);
@@ -555,6 +657,29 @@
       toast("Error: " + (err.message || err), "error");
     }
     setProg(null); busy = false; $("oUse").disabled = false;
+  });
+
+  $("sExportParts").addEventListener("click", async () => {
+    if (!cur || busy) return;
+    const parts = keptIntervals(cur);
+    if (parts.length < 1) { toast("No hay partes conservadas.", "error"); return; }
+    busy = true; $("sExportParts").disabled = true;
+    try {
+      const baseTitle = cur.tags.title, baseTrack = cur.tags.track;
+      for (let i = 0; i < parts.length; i++) {
+        setProg(i / parts.length);
+        const out = await process(cur, [parts[i]]);
+        cur.tags.track = i + 1;
+        const blob = await encode(cur, out, (p) => setProg((i + p) / parts.length));
+        const nm = `${cleanName(cur.name)} - parte ${i + 1}.${FORMATS[cur.format].ext}`;
+        await download(blob, nm);
+      }
+      cur.tags.title = baseTitle; cur.tags.track = baseTrack;
+      toast(`Listo: ${parts.length} partes exportadas.`, "ok");
+    } catch (err) {
+      toast("Error: " + (err.message || err), "error");
+    }
+    setProg(null); busy = false; renderSegs();
   });
 
   $("sConvertAll").addEventListener("click", async () => {
